@@ -3,7 +3,7 @@
 use crate::player::Player;
 use crate::shelf::{Aim, HIGH, WALLS, WIDE};
 use crate::stack::{FLOORS, place};
-use crate::tower::{FLOOR_HEIGHT, FRONT, RAIL, STEP, UNDERSIDE};
+use crate::tower::{FLOOR_HEIGHT, FRONT, LAP_HEIGHT, RAIL, STEP, UNDERSIDE};
 
 /// From the bottom to the top of the picture, in degrees.
 const FIELD_OF_VIEW: f64 = 58.0;
@@ -53,6 +53,7 @@ pub fn shaders() -> [String; 2] {
 precision highp float;
 precision highp int;
 const vec2 PICTURE = vec2({WIDE}, {HIGH});
+const float LAP_HEIGHT = {}., TAU = 6.2831853;
 const int FLOORS = {FLOORS}, WALLS = {WALLS}, STEP = {STEP}, UNDERSIDE = {UNDERSIDE}, FRONT = {FRONT}, RAIL = {RAIL};
 layout(std140) uniform View {{
   vec3 eye;
@@ -62,7 +63,8 @@ layout(std140) uniform View {{
   vec2 lens;
   int base, aimed;
 }};
-"
+",
+        LAP_HEIGHT as u32
     );
     [include_str!("tower.vert"), include_str!("tower.frag")].map(|shader| format!("{head}{shader}"))
 }

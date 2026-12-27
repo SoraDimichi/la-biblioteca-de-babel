@@ -11,7 +11,10 @@ void main() {
   // the only light is just behind the eyes
   vec3 to_light = eye - forward * .3 - world;
   float far = length(to_light);
-  float facing = abs(dot(normalize(cross(dFdx(world), dFdy(world))), to_light / far));
+  vec3 normal = cross(dFdx(world), dFdy(world));
+  // the triangles are flat, but the underside of the stairs is one curved slope
+  if (surface == UNDERSIDE) normal = vec3(vec2(world.y, -world.x) * LAP_HEIGHT / TAU / dot(world.xy, world.xy), 1);
+  float facing = abs(dot(normalize(normal), to_light / far));
 
   // the front edge of a step is pale
   float blur = fwidth(spot.y);

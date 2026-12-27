@@ -20,10 +20,10 @@ The game is quiet, very simple and beautiful. It is fast on every computer.
 |------|------|
 | Light | The only light is 0.3 m behind the eyes. Far things are black. The game shows no lamp and no hand. |
 | Books | They look like a bookshelf made of large pixels. A randomizer makes 35 books for every shelf: width, height, color, shade and label. Two books side by side never have the same color. |
-| Stairs | They climb all the time. There is no flat part. A step is 0.2 m high. Two stairs wind around the same shaft, one above the other, so they are steep: one lap goes up two floors. The two stairs never meet. A person walks along every second floor, and reads the books of the other floors from across the shaft. |
+| Stairs | They wind up like in a lighthouse, all the time and without a flat part. The shaft in the middle is round. From below, the stairs are one smooth slope. A step is 0.2 m high. Two stairs wind around the same shaft, one above the other, so they are steep: one lap goes up two floors. The two stairs never meet. A person walks along every second floor, and reads the books of the other floors from across the shaft. |
 | Shelves | All boards are horizontal. They are at the same heights around the whole tower, so no corner shows a break. A shelf is 1 m high. |
 | Stairs and shelves | Every wall has two bookcases side by side. In front of one bookcase the stairs climb exactly one shelf. The wall behind these steps is plain wood. The first shelf with books starts where the steps end. So the stairs never cover a book. |
-| Railing | Wood and iron, 1.05 m high, along the shaft |
+| Railing | A wooden handrail in one curve around the shaft, 1.05 m high. One thin iron bar stands on every step. |
 | Aimed book | Brighter than the others, with a thin pale frame |
 | Text on the screen | A dot in the middle, the address of the aimed book, and a hint until the mouse is locked |
 | Open book | Two pages on old paper, with page numbers. It covers the full screen, and both pages fit into every window. |

@@ -30,10 +30,10 @@ Walk the spiral. Pick a book. Read gibberish — or perhaps find meaning.
 - The game is Rust, compiled to WebAssembly. It has no dependencies.
 - The page is one TypeScript file. It sends keys, mouse and time to the game, and it draws with WebGL 2.
 - The only light is just behind your eyes. Far things are black.
-- The stairs climb all the time. In front of every bookcase they climb exactly one shelf, so all shelves line up and the stairs never cover a book.
+- The stairs wind up around a round shaft, like in a lighthouse. In front of every bookcase they climb exactly one shelf, so all shelves line up and the stairs never cover a book.
 - A randomizer makes the books of every shelf from the address of the shelf. The same address always gives the same books.
 - Babel text: 25 symbols (22 letters, space, comma, period), 410 pages in every book
-- The download is about 38 KB. A slow computer gets a picture with fewer pixels.
+- The download is about 39 KB. A slow computer gets a picture with fewer pixels.
 
 ## Development
 

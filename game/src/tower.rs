@@ -1,4 +1,4 @@
-//! The shape of the tower: stairs climb along six walls around a shaft, without a flat part.
+//! The shape of the tower: stairs wind up between six walls and a round shaft, like in a lighthouse.
 //!
 //! Every wall has bookcases side by side. In front of one bookcase the stairs climb exactly one shelf. So the boards of
 //! all bookcases are at the same heights around the tower, and the stairs never cover a book.
@@ -17,12 +17,15 @@ pub const LAP_HEIGHT: f64 = (WALLS * CASES) as f64;
 const STEPS: usize = 5;
 const LAP_STEPS: usize = WALLS * CASES * STEPS;
 const RISE: f64 = LAP_HEIGHT / LAP_STEPS as f64;
+/// Pieces of the curves along one step. More pieces make the shaft and the handrail rounder.
+const PIECES: usize = 2;
 
-/// From the middle of the tower to a wall, and to the edge of the shaft.
+/// From the middle of the tower to a wall, to the round edge of the shaft, and to the railing.
 const WALL: f64 = 4.330_127_018_922_193;
 const SHAFT: f64 = WALL - 1.8;
-const SLAB: f64 = 0.06;
+const RAILING: f64 = SHAFT + 0.06;
 const RAIL_HEIGHT: f64 = 1.05;
+const SLAB: f64 = 0.06;
 
 /// Eyes read no books that are further away. All of these books are at most 4 floors up or down.
 const SIGHT: f64 = 12.0;
@@ -63,11 +66,8 @@ struct Hit {
 /// The stairs of one lap, and the walls from these stairs up to the next ones.
 pub fn mesh() -> Vec<Vertex> {
     let cases = (0..WALLS * CASES).flat_map(bookcase);
-    let stairs = (0..LAP_STEPS).flat_map(step);
-    cases
-        .chain(stairs)
-        .chain((0..WALLS).flat_map(railing))
-        .collect()
+    let stairs = (0..LAP_STEPS).flat_map(|n| [step(n), railing(n)].concat());
+    cases.chain(stairs).collect()
 }
 
 /// A bookcase has one piece for every shelf. So it shares all corners with its neighbours, and no open pixel is between them.
@@ -84,7 +84,7 @@ fn bookcase(n: usize) -> Vec<Vertex> {
         quad(corners.map(|(turn, u, row)| {
             vertex(
                 n / CASES,
-                ring(WALL, turn, (n + row) as f64),
+                hexagon(WALL, turn, (n + row) as f64),
                 [u, row as f64 / ROWS as f64],
             )
         }))
@@ -92,97 +92,90 @@ fn bookcase(n: usize) -> Vec<Vertex> {
     (0..ROWS).flat_map(piece).collect()
 }
 
+/// A step is a wedge between a wall and the round shaft. Its underside is a part of one smooth slope.
 fn step(n: usize) -> Vec<Vertex> {
-    let [start, end] = [n, n + 1].map(|n| n as f64 / LAP_STEPS as f64);
-    // the same numbers as in the steps before and after, so that no open pixels are between them
-    let [before, low, top] = [-1.0, 0.0, 1.0].map(|by| (n as f64 + by) * RISE);
-    let depth = |side| distance(ring(side, start, top), ring(side, end, top));
-    let tread = [
-        (SHAFT, start, 0.0),
-        (WALL, start, 0.0),
-        (WALL, end, depth(WALL)),
-        (SHAFT, end, depth(SHAFT)),
-    ];
-    let edge = |z: f64| [ring(SHAFT, start, z), ring(WALL, start, z)];
-    let side = |z: f64| [ring(SHAFT, start, z), ring(SHAFT, end, z)];
-    let face = |surface, [a, b]: [[f64; 3]; 2], [c, d]: [[f64; 3]; 2]| plain(surface, [a, b, d, c]);
+    let turn = |piece: usize| (n * PIECES + piece) as f64 / (LAP_STEPS * PIECES) as f64;
+    let [low, top] = [n, n + 1].map(|n| n as f64 * RISE);
+    // lines from the shaft to the wall
+    let line =
+        |piece: usize, z: f64| [circle(SHAFT, turn(piece), z), hexagon(WALL, turn(piece), z)];
+    let front = line(0, top);
+    let under = |piece: usize| line(piece, slope(turn(piece)) - SLAB);
+    let tread = |piece: usize| {
+        let line = line(piece, top);
+        [0, 1].map(|end| vertex(STEP, line[end], [0.0, distance(line[end], front[end])]))
+    };
+    let piece = |piece: usize| {
+        let [[a, b], [c, d]] = [tread(piece), tread(piece + 1)];
+        let side = [piece, piece + 1];
+        [
+            quad([a, b, d, c]),
+            face(UNDERSIDE, under(piece), under(piece + 1)),
+            face(
+                FRONT,
+                side.map(|piece| under(piece)[0]),
+                side.map(|piece| line(piece, top)[0]),
+            ),
+        ]
+        .concat()
+    };
     [
-        quad(tread.map(|(side, turn, depth)| vertex(STEP, ring(side, turn, top), [0.0, depth]))),
-        plain(
-            UNDERSIDE,
-            tread.map(|(side, turn, _)| ring(side, turn, low - SLAB)),
-        ),
-        face(FRONT, edge(low), edge(top)),
-        face(UNDERSIDE, edge(before - SLAB), edge(low - SLAB)),
-        face(FRONT, side(low - SLAB), side(top)),
+        face(FRONT, line(0, low), front).to_vec(),
+        (0..PIECES).flat_map(piece).collect(),
     ]
     .concat()
 }
 
-/// The part of the railing in front of one wall, with a post at its end.
-fn railing(wall: usize) -> Vec<Vertex> {
-    let side = SHAFT + 0.06;
-    let corner = |corner: usize| {
-        let turn = corner as f64 / WALLS as f64;
-        ring(side, turn, turn * LAP_HEIGHT + RISE / 2.0 + RAIL_HEIGHT)
+/// One bar on every step, and the part of the handrail above the step.
+fn railing(n: usize) -> Vec<Vertex> {
+    let turn = |piece: f64| (n as f64 + piece / PIECES as f64) / LAP_STEPS as f64;
+    let top = |turn: f64| slope(turn) + RISE / 2.0 + RAIL_HEIGHT;
+    let handrail = |turn: f64| {
+        let corners = [(-0.045, -0.06), (0.045, -0.06), (0.045, 0.0), (-0.045, 0.0)];
+        corners.map(|(side, up)| circle(RAILING + side, turn, top(turn) + up))
     };
-    let [left, right] = [corner(wall), corner(wall + 1)];
-    let steps = CASES * STEPS;
-    let bars = (0..steps).flat_map(|n| {
-        let step = wall * steps + n;
-        let place = ring(
-            side,
-            (step as f64 + 0.5) / LAP_STEPS as f64,
-            (step + 1) as f64 * RISE - 0.02,
-        );
-        let share = distance([left[0], left[1], 0.0], [place[0], place[1], 0.0])
-            / distance([left[0], left[1], 0.0], [right[0], right[1], 0.0]);
-        post(
-            BAR,
-            place,
-            0.013,
-            left[2] + (right[2] - left[2]) * share - 0.03,
+    let middle = turn(PIECES as f64 / 2.0);
+    let bar = |z: f64| {
+        let corners = [
+            (-0.013, -0.013),
+            (0.013, -0.013),
+            (0.013, 0.013),
+            (-0.013, 0.013),
+        ];
+        corners.map(|(side, along)| circle(RAILING + side, middle + along / RAILING / TAU, z))
+    };
+    let pieces = (0..PIECES).flat_map(|n| {
+        tube(
+            RAIL,
+            handrail(turn(n as f64)),
+            handrail(turn(n as f64 + 1.0)),
         )
     });
-    let rail = beam(RAIL, up(left, -0.06), up(right, -0.06), 0.045, 0.06);
-    let end = post(
-        RAIL,
-        up(right, -RAIL_HEIGHT - RISE * 2.0),
-        0.065,
-        right[2] + 0.08,
-    );
-    rail.into_iter().chain(bars).chain(end).collect()
+    // both ends of the bar are hidden: in the step and in the handrail
+    pieces
+        .chain(tube(
+            BAR,
+            bar((n + 1) as f64 * RISE - 0.02),
+            bar(top(middle) - 0.03),
+        ))
+        .collect()
 }
 
-/// A square post from a place up to `top`.
-fn post(surface: usize, [x, y, low]: [f64; 3], half: f64, top: f64) -> Vec<Vertex> {
-    let [dx, dy] = [y, -x].map(|part| part / x.hypot(y) * half);
-    beam(
-        surface,
-        [x - dx, y - dy, low],
-        [x + dx, y + dy, low],
-        half,
-        top - low,
-    )
+/// The even slope of the stairs. It touches the back of every step.
+fn slope(turn: f64) -> f64 {
+    turn * LAP_HEIGHT
 }
 
-/// A beam between two points: `half` to both sides of the line, and up from it by `tall`.
-fn beam(surface: usize, from: [f64; 3], to: [f64; 3], half: f64, tall: f64) -> Vec<Vertex> {
-    let [dx, dy] = [to[0] - from[0], to[1] - from[1]];
-    let [dx, dy] = [dx, dy].map(|part| part / dx.hypot(dy) * half);
-    let base = [(from, 1.0), (to, 1.0), (to, -1.0), (from, -1.0)]
-        .map(|([x, y, z], sign): ([f64; 3], f64)| [x - dy * sign, y + dx * sign, z]);
-    let sides = [0, 1, 2, 3].map(|n| upright(surface, base[n], base[(n + 1) % 4], tall));
-    let ends = [0.0, tall].map(|by| plain(surface, base.map(|corner| up(corner, by))));
-    [sides.concat(), ends.concat()].concat()
+/// The four sides between two squares.
+fn tube(surface: usize, a: [[f64; 3]; 4], b: [[f64; 3]; 4]) -> Vec<Vertex> {
+    [(0, 1), (1, 2), (2, 3), (3, 0)]
+        .map(|(n, next)| face(surface, [a[n], a[next]], [b[n], b[next]]))
+        .concat()
 }
 
-fn upright(surface: usize, from: [f64; 3], to: [f64; 3], tall: f64) -> [Vertex; 6] {
-    plain(surface, [from, to, up(to, tall), up(from, tall)])
-}
-
-fn plain(surface: usize, corners: [[f64; 3]; 4]) -> [Vertex; 6] {
-    quad(corners.map(|corner| vertex(surface, corner, [0.0; 2])))
+/// The face between two lines.
+fn face(surface: usize, [a, b]: [[f64; 3]; 2], [c, d]: [[f64; 3]; 2]) -> [Vertex; 6] {
+    quad([a, b, d, c].map(|corner| vertex(surface, corner, [0.0; 2])))
 }
 
 fn quad([a, b, c, d]: [Vertex; 4]) -> [Vertex; 6] {
@@ -197,20 +190,20 @@ fn vertex(surface: usize, place: [f64; 3], spot: [f64; 2]) -> Vertex {
     }
 }
 
-fn up([x, y, z]: [f64; 3], by: f64) -> [f64; 3] {
-    [x, y, z + by]
-}
-
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     dot(minus(a, b), minus(a, b)).sqrt()
 }
 
-/// A point of a hexagon. `side` is the distance from the middle to its sides, and `turn` is a share of a lap.
-fn ring(side: f64, turn: f64, z: f64) -> [f64; 3] {
-    let angle = turn.fract() * TAU;
-    let (sin, cos) = angle.sin_cos();
-    let reach = side / (angle.rem_euclid(FRAC_PI_3) - FRAC_PI_6).cos();
-    [cos * reach, sin * reach, z]
+/// A point of a circle. `turn` is a share of a lap.
+fn circle(radius: f64, turn: f64, z: f64) -> [f64; 3] {
+    let (sin, cos) = (turn.fract() * TAU).sin_cos();
+    [cos * radius, sin * radius, z]
+}
+
+/// A point of a hexagon. `side` is the distance from the middle to its sides.
+fn hexagon(side: f64, turn: f64, z: f64) -> [f64; 3] {
+    let from_side = (turn.fract() * TAU).rem_euclid(FRAC_PI_3) - FRAC_PI_6;
+    circle(side / from_side.cos(), turn, z)
 }
 
 /// The direction from the middle to a wall.
@@ -221,26 +214,18 @@ fn outward(wall: usize) -> [f64; 2] {
 
 /// The height of the stairs at a place. Steps count as a slope.
 pub fn climb([x, y]: [f64; 2]) -> f64 {
-    y.atan2(x).rem_euclid(TAU) / TAU * LAP_HEIGHT + RISE / 2.0
+    slope(y.atan2(x).rem_euclid(TAU) / TAU) + RISE / 2.0
 }
 
 /// The nearest place on the stairs, away from the walls and from the railing.
 pub fn keep_inside(place: [f64; 2]) -> [f64; 2] {
-    let walls = [0, 1, 2, 3, 4, 5].map(outward);
-    let out = |[x, y]: [f64; 2], [ox, oy]: [f64; 2]| x * ox + y * oy;
-    let push = |[x, y]: [f64; 2], [ox, oy]: [f64; 2], by: f64| [x + ox * by, y + oy * by];
-    let place = walls.iter().fold(place, |at, wall| {
-        push(at, *wall, (WALL - 0.4 - out(at, *wall)).min(0.0))
+    let [x, y] = (0..WALLS).map(outward).fold(place, |[x, y], [ox, oy]| {
+        let too_far = (x * ox + y * oy - (WALL - 0.4)).max(0.0);
+        [x - ox * too_far, y - oy * too_far]
     });
-    let nearest = walls
-        .into_iter()
-        .max_by(|a, b| out(place, *a).total_cmp(&out(place, *b)))
-        .unwrap_or(walls[0]);
-    push(
-        place,
-        nearest,
-        (SHAFT + 0.34 - out(place, nearest)).max(0.0),
-    )
+    let (sin, cos) = y.atan2(x).sin_cos();
+    let radius = x.hypot(y).max(SHAFT + 0.34);
+    [cos * radius, sin * radius]
 }
 
 /// The point on a wall that the eyes point at. Steps hide books, the thin railing does not.
@@ -271,7 +256,7 @@ fn first_hit(mesh: &[Vertex], eye: [f64; 3], forward: [f64; 3]) -> Option<Hit> {
 /// Where a ray meets a triangle (Möller and Trumbore).
 fn hit(corners: &[Vertex; 3], floor: i32, eye: [f64; 3], forward: [f64; 3]) -> Option<Hit> {
     let [a, b, c] = corners.map(|corner| corner.place.map(f64::from));
-    let start = up(eye, -f64::from(floor) * FLOOR_HEIGHT);
+    let start = [eye[0], eye[1], eye[2] - f64::from(floor) * FLOOR_HEIGHT];
     let (ab, ac, from_a) = (minus(b, a), minus(c, a), minus(start, a));
     let across = cross(forward, ac);
     let size = dot(ab, across);
@@ -440,16 +425,71 @@ mod tests {
         }
     }
 
+    /// Distance from the middle, and height above the slope that climbs evenly from 0.
+    fn round_place([x, y, z]: [f32; 3]) -> (f64, f64) {
+        let [x, y, z] = [x, y, z].map(f64::from);
+        let turn = (y.atan2(x) / TAU).rem_euclid(1.0);
+        let half = LAP_HEIGHT / 2.0;
+        (
+            x.hypot(y),
+            (z - turn * LAP_HEIGHT + half).rem_euclid(LAP_HEIGHT) - half,
+        )
+    }
+
+    #[test]
+    fn the_shaft_is_round() {
+        // steps end either at a wall or at the shaft
+        for corner in mesh()
+            .iter()
+            .filter(|corner| (STEP as f32..RAIL as f32).contains(&corner.surface))
+        {
+            let (radius, _) = round_place(corner.place);
+            assert!(
+                radius > WALL - 1e-5 || (radius - SHAFT).abs() < 1e-5,
+                "{radius}"
+            );
+        }
+    }
+
+    #[test]
+    fn handrail_is_one_even_curve() {
+        let mesh = mesh();
+        let rail: Vec<_> = mesh
+            .iter()
+            .filter(|corner| corner.surface == RAIL as f32)
+            .collect();
+        assert!(rail.len() > 1000);
+        for corner in rail {
+            let (radius, height) = round_place(corner.place);
+            assert!((radius - SHAFT).abs() < 0.12, "{radius}");
+            assert!((height - RISE / 2.0 - RAIL_HEIGHT).abs() < 0.07, "{height}");
+        }
+    }
+
+    #[test]
+    fn underside_is_smooth() {
+        for corner in mesh()
+            .iter()
+            .filter(|corner| corner.surface == UNDERSIDE as f32)
+        {
+            let (_, height) = round_place(corner.place);
+            assert!((height + SLAB).abs() < 1e-5, "{height}");
+        }
+    }
+
     #[test]
     fn nobody_leaves_the_stairs() {
         let mut random = SeededRandom::new(1);
         let places = (0..10_000).map(|_| [(); 2].map(|_| random.share() * 20.0 - 10.0));
         for [x, y] in places.chain([[0.0, 0.0]]).map(keep_inside) {
-            let out = (0..6)
+            let to_the_wall = (0..6)
                 .map(outward)
                 .map(|[ox, oy]| x * ox + y * oy)
                 .fold(f64::MIN, f64::max);
-            assert!(out > SHAFT + 0.3 && out < WALL - 0.3, "{x} {y}");
+            assert!(
+                x.hypot(y) > SHAFT + 0.3 && to_the_wall < WALL - 0.3,
+                "{x} {y}"
+            );
         }
     }
 

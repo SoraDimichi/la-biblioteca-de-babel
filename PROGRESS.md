@@ -6,7 +6,7 @@
 The logic of the game is now Rust. The page only shows the picture and sends keys and mouse.
 
 ### Completed
-- **New look:** light from behind the eyes, books from a randomizer, steep stairs without a flat part, railing
+- **New look:** light from behind the eyes, books from a randomizer, curved stairs like in a lighthouse, railing
 - **Shelves:** all boards line up around the tower, and the stairs never cover a book
 - **Rust:** walking, aiming, books, text, shape of the tower, shaders and page texts are in `game/`
 - **WebGL 2** instead of Canvas2D. A slow computer gets a smaller picture, and a larger one again when it has time
@@ -19,8 +19,8 @@ The logic of the game is now Rust. The page only shows the picture and sends key
 - The page shows a message when the game cannot open or stops
 
 ### Verification
-- `npm test` — PASS (69 tests)
-- `npm run build` — PASS (WebAssembly 35 KB, page 3 KB, both compressed)
+- `npm test` — PASS (72 tests)
+- `npm run build` — PASS (WebAssembly 36 KB, page 3 KB, both compressed)
 - `npm run test:e2e` — PASS (11 tests)
 - 5,000 random pages are the same as in v2
 
