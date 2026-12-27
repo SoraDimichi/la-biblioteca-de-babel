@@ -116,17 +116,14 @@ impl Raycaster {
         if middle > 0.0 && outer > 0.0 {
             walk.stairs(middle - outer);
             if inner > 0.0 {
-                walk.rail(middle - outer, middle - inner);
-                walk.stairs(middle - inner);
+                walk.rail(middle - inner);
                 if shaft > 0.0 {
                     walk.stairs(middle - shaft);
                     walk.jump(middle + shaft);
                 }
                 walk.stairs(middle + inner);
-                walk.rail(middle + inner, middle + outer);
-            } else {
-                walk.rail(middle - outer, middle + outer);
             }
+            walk.rail(middle + outer);
         }
         walk.stairs(end.at);
         walk.painter.wall(end);
@@ -253,40 +250,47 @@ impl<P: Painter> Walk<'_, P> {
         self.painter.face(Surface::Front, to, heights, plane);
     }
 
-    /// The handrail and its bars, from one distance to another one.
-    fn rail(&mut self, from: f32, to: f32) {
+    /// Goes on under the handrail up to a distance. A ray can follow the handrail for a long way. The stairs, the bars and the
+    /// handrail hide each other there, so they come in turns.
+    fn rail(&mut self, until: f32) {
         if self.painter.is_done() {
             return;
         }
-        let [low, high] = [from, to].map(|at| self.slope_at(at));
-        let top = |slope: f32| slope + RISE / 2.0 + RAIL_HEIGHT;
-        let plane = self.round_plane(from);
+        let plane = self.round_plane(self.at);
+        let top = rail_top(self.up);
         self.painter
-            .face(Surface::Rail, from, [top(low) - RAIL_TALL, top(low)], plane);
-        let [start, end] = [self.sloped(from, top(low)), self.sloped(to, top(high))];
-        self.painter.floor(Surface::Rail, start, end);
-        let lower = |end: End| End {
-            height: end.height - RAIL_TALL,
-            ..end
-        };
-        self.painter
-            .ceiling(Surface::Rail, lower(start), lower(end));
-        let [first, last] = [low.min(high), low.max(high)].map(|slope| slope / RISE - 0.5);
-        for n in (first - 0.2).ceil() as i32..=(last + 0.2).floor() as i32 {
+            .face(Surface::Rail, self.at, [top - RAIL_TALL, top], plane);
+        // the bars stand in the middle of the steps
+        let turn = self.turn;
+        let ahead = |slope: f32| (slope / RISE - 0.5) * turn as f32;
+        let [first, last] = [ahead(self.up) - 0.2, ahead(self.slope_at(until)) + 0.2];
+        for n in (first.ceil() as i32..=last.floor() as i32).map(|n| n * turn) {
             let [x, y] =
                 self.map.bars[n.rem_euclid(LAP_STEPS as i32) as usize].map(|part| part * RAILING);
             let to_bar = [x - self.ray.eye[0], y - self.ray.eye[1]];
             let at = dot(to_bar, self.ray.forward);
+            self.under_rail(at.clamp(self.at, until));
             let heights = [
                 (n + 1) as f32 * RISE,
-                top((n as f32 + 0.5) * RISE) - RAIL_TALL,
+                rail_top((n as f32 + 0.5) * RISE) - RAIL_TALL,
             ];
-            self.painter.bar(
-                at,
-                heights,
-                cross(self.ray.forward, to_bar) - at * self.ray.right,
-            );
+            let aside = cross(self.ray.forward, to_bar) - at * self.ray.right;
+            self.painter.bar(at, heights, aside);
         }
+        self.under_rail(until);
+    }
+
+    /// The handrail and the stairs below it, up to a distance.
+    fn under_rail(&mut self, until: f32) {
+        let [start, end] = [(self.at, self.up), (until, self.slope_at(until))]
+            .map(|(at, slope)| self.sloped(at, rail_top(slope)));
+        self.painter.floor(Surface::Rail, start, end);
+        let [start, end] = [start, end].map(|end| End {
+            height: end.height - RAIL_TALL,
+            ..end
+        });
+        self.painter.ceiling(Surface::Rail, start, end);
+        self.stairs(until);
     }
 
     fn edge(&self, step: i32) -> [f32; 2] {
@@ -326,6 +330,11 @@ impl<P: Painter> Walk<'_, P> {
     }
 }
 
+/// The top of the handrail above a place of the slope.
+fn rail_top(slope: f32) -> f32 {
+    slope + RISE / 2.0 + RAIL_HEIGHT
+}
+
 fn dot(a: [f32; 2], b: [f32; 2]) -> f32 {
     a[0] * b[0] + a[1] * b[1]
 }
@@ -346,11 +355,43 @@ mod tests {
     enum Thing {
         Stairs,
         Rail,
+        Bar,
         Wall,
     }
 
+    /// A line of sight that sees the bars too.
+    struct Eyes(Sight);
+
+    impl Painter for Eyes {
+        fn face(&mut self, surface: Surface, at: f32, heights: [f32; 2], plane: f32) {
+            self.0.face(surface, at, heights, plane);
+        }
+
+        fn floor(&mut self, surface: Surface, from: End, to: End) {
+            self.0.floor(surface, from, to);
+        }
+
+        fn ceiling(&mut self, surface: Surface, from: End, to: End) {
+            self.0.ceiling(surface, from, to);
+        }
+
+        fn bar(&mut self, at: f32, heights: [f32; 2], aside: f32) {
+            if aside.abs() < BAR_HALF {
+                self.0.face(Surface::Bar, at, heights, 0.0);
+            }
+        }
+
+        fn wall(&mut self, point: WallPoint) {
+            self.0.wall(point);
+        }
+
+        fn is_done(&self) -> bool {
+            self.0.is_done()
+        }
+    }
+
     /// What is at a point of the tower, from its mathematical definition.
-    fn thing_at([x, y]: [f32; 2], height: f32) -> Option<Thing> {
+    fn thing_at([x, y]: [f32; 2], height: f32, bar_half: f32) -> Option<Thing> {
         if (0..WALLS)
             .map(outward)
             .any(|[ox, oy]| x * ox + y * oy > WALL)
@@ -359,69 +400,103 @@ mod tests {
         }
         let slope = slope([x, y]);
         let is_between = |low: f32, high: f32| (height - low).rem_euclid(FLOOR_HEIGHT) < high - low;
-        let step = ((slope / RISE).floor() + 1.0) * RISE;
-        let rail = slope + RISE / 2.0 + RAIL_HEIGHT;
-        if x.hypot(y) > SHAFT && is_between(slope - SLAB, step) {
+        let step = (slope / RISE).floor() * RISE;
+        let rail = |slope: f32| slope + RISE / 2.0 + RAIL_HEIGHT;
+        if x.hypot(y) > SHAFT && is_between(slope - SLAB, step + RISE) {
             return Some(Thing::Stairs);
         }
-        let is_rail =
-            (x.hypot(y) - RAILING).abs() < RAIL_HALF && is_between(rail - RAIL_TALL, rail);
-        is_rail.then_some(Thing::Rail)
+        if (x.hypot(y) - RAILING).abs() < RAIL_HALF
+            && is_between(rail(slope) - RAIL_TALL, rail(slope))
+        {
+            return Some(Thing::Rail);
+        }
+        // a bar stands in the middle of every step
+        let middle = step + RISE / 2.0;
+        let (sin, cos) = (middle / LAP_HEIGHT * TAU).sin_cos();
+        let is_bar = (x - cos * RAILING).hypot(y - sin * RAILING) < bar_half
+            && is_between(step + RISE, rail(middle) - RAIL_TALL);
+        is_bar.then_some(Thing::Bar)
     }
 
     #[test]
     fn rays_meet_the_same_things_as_tiny_steps() {
-        const STEP: f32 = 0.002;
         let raycaster = Raycaster::new();
         let mut random = SeededRandom::new(5);
         let mut number = |from: f32, to: f32| from + random.share() as f32 * (to - from);
-        let (mut same, mut views) = (0, 0);
         let mut wrong = vec![];
-        for _ in 0..1500 {
+        for n in 0..3000 {
             let eye = keep_inside([number(-5.0, 5.0), number(-5.0, 5.0)]);
-            let (sin, cos) = number(0.0, TAU).sin_cos();
+            let right = number(-0.9, 0.9);
+            // half of the rays go along the railing
+            let beside = ((RAILING + number(-0.1, 0.1)) / eye[0].hypot(eye[1])).asin();
+            let along = (-eye[1]).atan2(-eye[0]) - right.atan();
+            let angle = match n % 4 {
+                0 => along - beside,
+                1 => along + beside,
+                _ => number(0.0, TAU),
+            };
+            let (sin, cos) = angle.sin_cos();
             let ray = Ray {
                 eye,
                 forward: [cos, sin],
-                right: number(-1.0, 1.0),
+                right,
                 lamp: eye,
             };
             let height = slope(eye) + 2.1;
             let rise = number(-1.7, 1.7);
-            let mut sight = Sight {
+            let mut eyes = Eyes(Sight {
                 height,
                 rise,
                 hit: None,
-            };
-            raycaster.cast(&ray, &mut sight);
-            let hit = match sight.hit {
+            });
+            raycaster.cast(&ray, &mut eyes);
+            let (thing, at) = match eyes.0.hit {
                 Some(Hit::Wall(point)) => (Thing::Wall, point.at),
                 Some(Hit::Other(Surface::Rail, at)) => (Thing::Rail, at),
+                Some(Hit::Other(Surface::Bar, at)) => (Thing::Bar, at),
                 Some(Hit::Other(_, at)) => (Thing::Stairs, at),
                 None => panic!("a ray left the tower"),
             };
-            let way = [cos - sin * ray.right, sin + cos * ray.right];
-            let point = |at: f32| [eye[0] + way[0] * at, eye[1] + way[1] * at];
-            let slow = (1..6000)
-                .map(|n| n as f32 * STEP)
-                .find_map(|at| thing_at(point(at), height + rise * at).map(|thing| (thing, at)));
-            let ((thing, at), Some((slow_thing, slow_at))) = (hit, slow) else {
-                panic!("tiny steps left the tower")
+            // bars face the eyes, so a slanted line meets a narrow bar
+            let bar_half = BAR_HALF / (1.0 + right * right).sqrt();
+            // tiny steps along the same line, moved a little
+            let slow = |aside: f32, above: f32| {
+                let start = [eye[0] - sin * aside, eye[1] + cos * aside];
+                let way = [cos - sin * right, sin + cos * right];
+                (1..6000)
+                    .map(|n| n as f32 * 0.002)
+                    .find_map(|at| {
+                        let point = [start[0] + way[0] * at, start[1] + way[1] * at];
+                        thing_at(point, height + above + rise * at, bar_half)
+                            .map(|thing| (thing, at))
+                    })
+                    .expect("a wall is at the end")
             };
-            views += 1;
-            if thing == slow_thing && (at - slow_at).abs() < 0.02 {
-                same += 1;
-            } else {
+            let is_same =
+                |(slow, slow_at): (Thing, f32)| slow == thing && (slow_at - at).abs() < 0.02;
+            // at an edge both sides are right
+            let moved = [
+                [0.0, 0.0],
+                [0.005, 0.0],
+                [-0.005, 0.0],
+                [0.0, 0.005],
+                [0.0, -0.005],
+            ];
+            if !moved
+                .iter()
+                .any(|[aside, above]| is_same(slow(*aside, *above)))
+            {
                 wrong.push(format!(
-                    "{thing:?} at {at}, tiny steps: {slow_thing:?} at {slow_at}"
+                    "{n}: {thing:?} at {at}, tiny steps: {:?}",
+                    slow(0.0, 0.0)
                 ));
             }
         }
-        // tiny steps can miss a corner
         assert!(
-            same * 1000 >= views * 995,
-            "{same} of {views}: {:#?}",
-            &wrong[..wrong.len().min(12)]
+            wrong.is_empty(),
+            "{}: {:#?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(40)]
         );
     }
 }
