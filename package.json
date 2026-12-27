@@ -1,15 +1,15 @@
 {
   "name": "la-biblioteca-de-babel",
   "version": "1.0.0",
-  "description": "2.5D Library of Babel exploration game",
+  "description": "Library of Babel exploration game",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "wasm": "cargo build --release --target wasm32-unknown-unknown --manifest-path game/Cargo.toml",
+    "dev": "npm run wasm && vite",
+    "build": "npm run wasm && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "test:e2e": "vite build && vite preview --host 0.0.0.0 --port 5173 & sleep 2 && docker run --rm --network host -v $(pwd):/work -w /work mcr.microsoft.com/playwright:v1.52.0-noble npx playwright test; kill %1"
+    "test": "cargo test --manifest-path game/Cargo.toml",
+    "test:e2e": "npm run build && docker run --rm -v $(pwd):/work -w /work mcr.microsoft.com/playwright:v1.58.2-noble sh -c 'npm run preview & sleep 2; npx playwright test'"
   },
   "keywords": [],
   "author": "",
@@ -17,7 +17,6 @@
   "devDependencies": {
     "@playwright/test": "^1.58.2",
     "typescript": "^5.9.3",
-    "vite": "^8.0.1",
-    "vitest": "^4.1.0"
+    "vite": "^8.0.1"
   }
 }

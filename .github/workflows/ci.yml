@@ -22,12 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npx vitest run
+      - run: rustup toolchain install stable
+      - run: npm test
 
   build:
     runs-on: ubuntu-latest
@@ -39,7 +35,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx vite build
+      - run: rustup toolchain install stable --target wasm32-unknown-unknown
+      - run: npm run build
 
   e2e:
     runs-on: ubuntu-latest
@@ -51,7 +48,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx vite build
+      - run: rustup toolchain install stable --target wasm32-unknown-unknown
+      - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: |
           npx vite preview --host 0.0.0.0 --port 4173 &

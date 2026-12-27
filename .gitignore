@@ -1,4 +1,5 @@
 node_modules
 dist
+target
 e2e/screenshots/*.png
 .claude/.ralph-loop.local.md
