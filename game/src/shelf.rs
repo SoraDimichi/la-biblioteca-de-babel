@@ -235,10 +235,13 @@ pub fn book_at(floor: i32, wall: usize, u: f64, v: f64) -> Option<Aim> {
         book: 0,
     };
     let spines = random_shelf(&mut SeededRandom::new(first.seed()));
+    // the last post of a bookcase is next to the last book of this bookcase, not of the next one
+    let case = ((u * CASES as f64) as usize).min(CASES - 1);
+    let x = (u * WIDE as f64).min(((case + 1) * CASE) as f64 - 1.5);
     let book = spines
         .iter()
-        .position(|spine| u * (WIDE as f64) < spine.to as f64)
-        .unwrap_or(BOOKS - 1);
+        .position(|spine| x < spine.to as f64)
+        .expect("the books fill the bookcase");
     let Spine {
         from, to, height, ..
     } = spines[book];
@@ -388,5 +391,8 @@ mod tests {
             corners.map(|at| (at.shelf, at.book)),
             [(4, 0), (4, 34), (0, 0), (0, 34)]
         );
+        // the two posts in the middle are next to the last book of one bookcase and the first book of the other one
+        let middle = [0.495, 0.505].map(|u| book_at(0, 0, u, 0.2).unwrap().address.book);
+        assert_eq!(middle, [16, 17]);
     }
 }

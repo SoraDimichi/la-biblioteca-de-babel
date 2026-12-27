@@ -8,6 +8,8 @@ use crate::stack::Stack;
 
 /// A pause between two frames is not a long walk. In seconds.
 const LONGEST_STEP: f64 = 0.05;
+/// A picture has at most this number of pixels.
+const LARGEST: f64 = 4_000_000.0;
 
 pub struct Screen {
     pub game: Game,
@@ -49,7 +51,7 @@ impl Screen {
         }
     }
 
-    /// Time is in milliseconds, and the window is in CSS pixels.
+    /// Time is in milliseconds, and the window is in pixels of the screen.
     pub fn frame(&mut self, time: f64, window: [f64; 2]) -> Frame<'_> {
         let ms = time - self.time;
         self.time = time;
@@ -59,9 +61,11 @@ impl Screen {
         self.is_painted = false;
         self.game.step((ms / 1000.0).min(LONGEST_STEP) as f32);
 
+        let finest = (window[0] * window[1] / LARGEST).sqrt().ceil() as usize;
+        let coarse = self.pace.coarse.max(finest);
         let html = self
             .game
-            .overlay([self.pace.fps() as u32, 100 / self.pace.coarse as u32]);
+            .overlay([self.pace.fps() as u32, 100 / coarse as u32]);
         let is_new = html != self.overlay;
         self.overlay = html;
         let overlay = is_new.then_some(self.overlay.as_str());
@@ -74,7 +78,7 @@ impl Screen {
             };
         }
 
-        let size = window.map(|side| (side as usize / self.pace.coarse).max(1));
+        let size = window.map(|side| (side as usize / coarse).max(1));
         let is_resized = size != self.size;
         let view = self.game.view();
         if is_resized || self.view != Some(view) {
@@ -149,6 +153,13 @@ mod tests {
             (Some([50, 30]), Some(1500))
         );
         assert_eq!(screen.frame(48.0, [0.0, 0.0]).size, Some([1, 1]));
+    }
+
+    #[test]
+    fn very_large_window_gets_larger_pixels() {
+        let size = |window: [f64; 2]| Screen::new().frame(16.0, window).size;
+        assert_eq!(size([1920.0, 1080.0]), Some([1920, 1080]));
+        assert_eq!(size([3840.0, 2160.0]), Some([1920, 1080]));
     }
 
     #[test]

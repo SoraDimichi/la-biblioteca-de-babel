@@ -13,6 +13,18 @@ function readPicture(page: Page) {
   });
 }
 
+/** The same small copy, made from the screen. The picture lies on its side in the canvas, so this copy does too. */
+async function readScreen(page: Page) {
+  const screen = (await page.screenshot()).toString("base64");
+  return page.evaluate(async (screen) => {
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${screen}`)).blob());
+    const copy = new OffscreenCanvas(60, 80).getContext("2d");
+    copy?.setTransform(0, 1, 1, 0, 0, 0);
+    copy?.drawImage(image, 0, 0, 80, 60);
+    return [...(copy?.getImageData(0, 0, 60, 80).data ?? [])];
+  }, screen);
+}
+
 /** The number of pixels with the pale color of the frame around the aimed book. */
 function countFramePixels(page: Page) {
   return page.evaluate(() => {
@@ -85,6 +97,19 @@ test.describe("Library of Babel", () => {
       expect(new Set(picture).size).toBeGreaterThan(100);
       await expect(page.locator(".hint")).toBeVisible();
       await page.screenshot({ path: "e2e/screenshots/01-library.png" });
+    });
+
+    test("the screen shows the picture upright", async ({ page }) => {
+      // the text and the dot are not in the picture
+      expect(compare(await readScreen(page), await readPicture(page))).toBeLessThan(4);
+    });
+
+    test.describe("on a scaled screen", () => {
+      test.use({ deviceScaleFactor: 1.5 });
+      test("a pixel of the picture is a pixel of the screen", async ({ page }) => {
+        const size = () => page.locator("canvas").evaluate((canvas: HTMLCanvasElement) => [canvas.height, canvas.width]);
+        await expect.poll(size).toEqual([1200, 900]);
+      });
     });
 
     test("the picture follows the window", async ({ page }) => {

@@ -33,7 +33,7 @@ extern "C" fn input(size: usize, value: f64) {
     SCREEN.with_borrow_mut(|screen| screen.game.input(control, value));
 }
 
-/// Time is in milliseconds, and the window is in CSS pixels.
+/// Time is in milliseconds, and the window is in pixels of the screen.
 #[unsafe(no_mangle)]
 extern "C" fn frame(time: f64, width: f64, height: f64) {
     SCREEN.with_borrow_mut(|screen| {

@@ -70,7 +70,8 @@ async function open() {
   listen(game);
 
   const draw = (time: number) => {
-    game.frame(time, window.innerWidth, window.innerHeight);
+    const { innerWidth, innerHeight, devicePixelRatio } = window;
+    game.frame(time, innerWidth * devicePixelRatio, innerHeight * devicePixelRatio);
     requestAnimationFrame(draw);
   };
   requestAnimationFrame(draw);

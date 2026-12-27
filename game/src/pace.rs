@@ -9,12 +9,11 @@ const FIRST_WAIT: u32 = 5;
 const LONGEST_WAIT: u32 = 60;
 
 pub struct Pace {
-    /// One pixel of the picture is as wide and as high as this number of CSS pixels.
+    /// One pixel of the picture is as wide and as high as this number of pixels of the screen.
     pub coarse: usize,
     times: Vec<f64>,
-    /// Milliseconds of a normal frame: now, and with the smallest pixels.
+    /// Milliseconds of a normal frame.
     now: f64,
-    full: f64,
     /// A frame that takes longer than this is slow.
     limit: f64,
     wait: u32,
@@ -27,7 +26,6 @@ impl Pace {
             coarse: 1,
             times: vec![],
             now: GOOD,
-            full: GOOD,
             limit: SLOW,
             wait: 0,
             next_wait: FIRST_WAIT,
@@ -44,9 +42,6 @@ impl Pace {
         self.times.sort_unstable_by(f64::total_cmp);
         self.now = self.times[self.times.len() / 2];
         self.times.clear();
-        if self.coarse == 1 {
-            self.full = self.now;
-        }
         if self.now < SLOW {
             self.limit = SLOW;
         }
@@ -72,11 +67,9 @@ impl Pace {
             self.next_wait = (self.next_wait * 2).min(LONGEST_WAIT);
             return;
         }
-        // Large pixels did not help: the screen or the processor is slow. Take small ones, and accept this speed.
-        if self.now > self.full * 0.9 {
-            self.limit = self.now * 1.2;
-            self.coarse = 1;
-        }
+        // Even the largest pixels are slow. Accept this speed, and look for the smallest pixels that keep it.
+        self.limit = self.now * 1.2;
+        self.wait = 0;
     }
 
     pub fn fps(&self) -> f64 {
@@ -134,6 +127,20 @@ mod tests {
     #[test]
     fn slow_screen_keeps_small_pixels() {
         assert_eq!(run(60.0, |_| 33.3).coarse, 1);
+    }
+
+    #[test]
+    fn slow_start_on_a_slow_screen_is_forgotten() {
+        let mut pace = run(1.2, |_| 50.0);
+        pace.run(60.0, |_| 33.3);
+        assert_eq!(pace.coarse, 1);
+    }
+
+    #[test]
+    fn pixels_are_only_as_large_as_it_helps() {
+        // the screen shows a new picture every 16.7 ms
+        let frame = |coarse: f64| ((22.0 + 12.0 / coarse / coarse) / 16.7).ceil() * 16.7;
+        assert_eq!(run(300.0, frame).coarse, 2);
     }
 
     #[test]
