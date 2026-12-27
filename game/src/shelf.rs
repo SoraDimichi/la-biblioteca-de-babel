@@ -3,23 +3,16 @@
 use crate::address::Address;
 use crate::light::{Color, Light};
 use crate::random::SeededRandom;
+use crate::tower::{CASE, CASES, FINE, ROWS, SHELVES};
 
-pub const WALLS: usize = 6;
-/// Bookcases side by side on one wall.
-pub const CASES: usize = 2;
-pub const SHELVES: usize = 5;
+/// Books on one shelf of a wall.
 const BOOKS: usize = 35;
-
-/// The picture of one wall. A shelf takes 16 pixel rows, and its books stand on row 3. Below the shelves is one more
-/// shelf height of plain wood, because the stairs are in front of it.
-pub const WIDE: usize = 80;
-pub const HIGH: usize = ROWS * TALL;
-pub const ROWS: usize = SHELVES + 1;
-const TALL: usize = 16;
+/// The picture of one wall, in pixels.
+pub const WIDE: usize = CASES * CASE;
+pub const HIGH: usize = ROWS * FINE;
+pub const WALL_PIXELS: usize = WIDE * HIGH;
+/// The books stand on this pixel row of their shelf.
 const FOOT: usize = 3;
-const CASE: usize = WIDE / CASES;
-/// Pixels of one wall.
-pub const WALL: usize = WIDE * HIGH;
 
 const COVERS: [Color; 6] = [
     [158, 34, 28],
@@ -136,7 +129,7 @@ pub fn paint_row(floor: i32, wall: usize, row: usize, light: &mut Light, pixels:
     );
     let mut row = Row {
         pixels,
-        bottom: row * TALL,
+        bottom: row * FINE,
         light,
     };
     if shelf == SHELVES {
@@ -184,7 +177,7 @@ impl Row<'_> {
         grain: usize,
         bright: impl Fn(usize, usize) -> Option<f64>,
     ) {
-        for y in 0..TALL {
+        for y in 0..FINE {
             let (mut tone, mut end) = (WOOD[0], 0);
             for x in 0..WIDE {
                 if x == end {
@@ -217,9 +210,9 @@ impl Row<'_> {
     }
 }
 
-/// The book at a point of a wall. `u` goes from left to right and `v` from the bottom to the top, both from 0 to 1.
-pub fn book_at(floor: i32, wall: usize, u: f64, v: f64) -> Option<Aim> {
-    let row = ((v * ROWS as f64) as usize).min(SHELVES);
+/// The book at a pixel of a wall. Its column counts from the left, and its row from the bottom.
+pub fn book_at(floor: i32, wall: usize, column: usize, row: usize) -> Option<Aim> {
+    let row = (row / FINE).min(SHELVES);
     if row == 0 {
         return None;
     }
@@ -231,16 +224,16 @@ pub fn book_at(floor: i32, wall: usize, u: f64, v: f64) -> Option<Aim> {
     };
     let spines = random_shelf(&mut SeededRandom::new(first.seed()));
     // the last post of a bookcase is next to the last book of this bookcase, not of the next one
-    let case = ((u * CASES as f64) as usize).min(CASES - 1);
-    let x = (u * WIDE as f64).min(((case + 1) * CASE) as f64 - 1.5);
+    let case = (column / CASE).min(CASES - 1);
+    let column = column.min((case + 1) * CASE - 2);
     let book = spines
         .iter()
-        .position(|spine| x < spine.to as f64)
+        .position(|spine| column < spine.to)
         .expect("the books fill the bookcase");
     let Spine {
         from, to, height, ..
     } = spines[book];
-    let foot = row * TALL + FOOT;
+    let foot = row * FINE + FOOT;
     Some(Aim {
         address: Address { book, ..first },
         edges: [from, foot, to, foot + height].map(|edge| edge as f32),
@@ -250,6 +243,7 @@ pub fn book_at(floor: i32, wall: usize, u: f64, v: f64) -> Option<Aim> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tower::WALLS;
     use std::collections::HashSet;
 
     fn many_shelves() -> impl Iterator<Item = Vec<Spine>> {
@@ -257,8 +251,13 @@ mod tests {
     }
 
     fn painted(floor: i32, light: &mut Light) -> Vec<u8> {
-        let mut pixels = vec![0; WALLS * WALL];
-        for (wall, pixels) in pixels.as_chunks_mut::<WALL>().0.iter_mut().enumerate() {
+        let mut pixels = vec![0; WALLS * WALL_PIXELS];
+        for (wall, pixels) in pixels
+            .as_chunks_mut::<WALL_PIXELS>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
             for row in 0..ROWS {
                 paint_row(floor, wall, row, light, pixels);
             }
@@ -273,7 +272,7 @@ mod tests {
             assert!(
                 shelf
                     .iter()
-                    .all(|book| book.from < book.to && FOOT + book.height < TALL)
+                    .all(|book| book.from < book.to && FOOT + book.height < FINE)
             );
             for (n, case) in shelf
                 .chunk_by(|a, b| a.from / CASE == b.from / CASE)
@@ -321,11 +320,11 @@ mod tests {
         let floors = [-1, 0, 1].map(|floor| painted(floor, &mut light)).concat();
         let row = |wall: &[u8], row: usize| {
             wall.chunks(HIGH)
-                .flat_map(|column| column[row * TALL..][..TALL].to_vec())
+                .flat_map(|column| column[row * FINE..][..FINE].to_vec())
                 .collect::<Vec<_>>()
         };
         let rows: HashSet<_> = floors
-            .chunks(WALL)
+            .chunks(WALL_PIXELS)
             .flat_map(|wall| (0..ROWS).map(move |n| row(wall, n)))
             .collect();
         assert_eq!(rows.len(), 3 * WALLS * ROWS);
@@ -336,20 +335,14 @@ mod tests {
         let mut light = Light::new();
         let pixels = painted(-7, &mut light);
         let back = BACK.map(|tone| light.number(tone, 1.0));
-        for (wall, picture) in pixels.chunks(WALL).enumerate() {
+        for (wall, picture) in pixels.chunks(WALL_PIXELS).enumerate() {
             let is_book = |x: usize, y: usize| !back.contains(&picture[x * HIGH + y]);
             for (shelf, x) in (0..SHELVES)
                 .flat_map(|shelf| (0..WIDE).map(move |x| (shelf, x)))
                 .filter(|(_, x)| !is_post(*x))
             {
-                let bottom = (SHELVES - shelf) * TALL;
-                let aim = book_at(
-                    -7,
-                    wall,
-                    (x as f64 + 0.5) / 80.0,
-                    (bottom as f64 + 8.0) / 96.0,
-                )
-                .unwrap();
+                let bottom = (SHELVES - shelf) * FINE;
+                let aim = book_at(-7, wall, x, bottom + 8).unwrap();
                 let [left, foot, right, top] = aim.edges.map(|edge| edge as usize);
                 assert_eq!(
                     (aim.address.floor, aim.address.wall, aim.address.shelf),
@@ -358,7 +351,7 @@ mod tests {
                 assert!((left..right).contains(&x));
                 assert!((foot..top).all(|y| is_book(x, y)), "{}", aim.address);
                 assert!(
-                    (top..bottom + TALL).all(|y| !is_book(x, y)),
+                    (top..bottom + FINE).all(|y| !is_book(x, y)),
                     "{}",
                     aim.address
                 );
@@ -368,14 +361,14 @@ mod tests {
 
     #[test]
     fn plain_wood_below_the_shelves_has_no_book() {
-        assert!((0..WIDE).all(|x| book_at(0, 0, x as f64 / 80.0, 0.9 / 6.0).is_none()));
-        assert!((0..WIDE).all(|x| book_at(0, 0, x as f64 / 80.0, 1.1 / 6.0).is_some()));
+        assert!((0..WIDE).all(|x| book_at(0, 0, x, FINE - 1).is_none()));
+        assert!((0..WIDE).all(|x| book_at(0, 0, x, FINE).is_some()));
     }
 
     #[test]
     fn books_count_from_left_to_right() {
         let books: Vec<_> = (0..WIDE)
-            .filter_map(|x| book_at(3, 2, x as f64 / 80.0, 0.5))
+            .filter_map(|x| book_at(3, 2, x, HIGH / 2))
             .map(|aim| aim.address.book)
             .collect();
         assert!(books.is_sorted());
@@ -384,14 +377,14 @@ mod tests {
 
     #[test]
     fn edges_of_the_wall_belong_to_the_nearest_book() {
-        let corners = [(0.0, 0.2), (1.0, 0.2), (0.0, 1.0), (1.0, 1.0)]
-            .map(|(u, v)| book_at(0, 0, u, v).unwrap().address);
+        let corners = [(0, FINE), (WIDE, FINE), (0, HIGH), (WIDE, HIGH)]
+            .map(|(x, y)| book_at(0, 0, x, y).unwrap().address);
         assert_eq!(
             corners.map(|at| (at.shelf, at.book)),
             [(4, 0), (4, 34), (0, 0), (0, 34)]
         );
         // the two posts in the middle are next to the last book of one bookcase and the first book of the other one
-        let middle = [0.495, 0.505].map(|u| book_at(0, 0, u, 0.2).unwrap().address.book);
+        let middle = [CASE - 1, CASE].map(|x| book_at(0, 0, x, FINE).unwrap().address.book);
         assert_eq!(middle, [16, 17]);
     }
 }

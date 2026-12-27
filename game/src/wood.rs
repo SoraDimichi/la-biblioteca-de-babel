@@ -3,10 +3,8 @@
 
 use crate::light::{Color, Light};
 use crate::random::SeededRandom;
-use crate::tower::{LAP_STEPS, RISE};
+use crate::tower::{FINE, LAP_STEPS, RISE};
 
-/// Pixels in one meter, like on the walls.
-const FINE: f32 = 16.0;
 /// Columns of one board, from the shaft to the corner of the room, and columns of the handrail beside it.
 const LONG: usize = 40;
 const BESIDE: usize = 4;
@@ -73,7 +71,8 @@ impl Wood {
 pub fn on_step(step: i32, along: f32, deep: f32) -> [f32; 2] {
     let column = step.rem_euclid(LAP_STEPS as i32) as usize * LONG;
     // a rounded 0 must not be on the side of the board
-    [column as f32 + along * FINE, 1.0 + deep.max(0.001) * FINE]
+    let [x, y] = [along, deep.max(0.001)].map(|meters| meters * FINE as f32);
+    [column as f32 + x, 1.0 + y]
 }
 
 /// The place in the picture for a place on the handrail. `up` is the height of the slope there.

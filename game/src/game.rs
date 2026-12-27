@@ -2,12 +2,11 @@
 
 use crate::address::Address;
 use crate::overlay;
-use crate::picture::View;
 use crate::player::Player;
-use crate::raycaster::Raycaster;
 use crate::shelf::Aim;
 use crate::sight;
 use crate::text::PAGES;
+use crate::view::View;
 
 /// Turn for one pixel of the mouse, and for one second with an arrow key.
 const MOUSE_TURN: f32 = 0.0025;
@@ -16,7 +15,6 @@ const KEY_TURN: f32 = 2.0;
 const SIDE_STEP: f32 = 0.7;
 
 pub struct Game {
-    pub map: Raycaster,
     pub player: Player,
     aim: Option<Aim>,
     open: Option<Book>,
@@ -34,7 +32,6 @@ struct Book {
 impl Game {
     pub fn new() -> Self {
         Self {
-            map: Raycaster::new(),
             player: Player::new(),
             aim: None,
             open: None,
@@ -103,7 +100,7 @@ impl Game {
         let right = push(&["KeyD"]) - push(&["KeyA"]);
         self.player.turn(turn * KEY_TURN * seconds, 0.0);
         self.player.walk(forward, right * SIDE_STEP, seconds);
-        self.aim = sight::aim(&self.map, &self.player.view(None));
+        self.aim = sight::aim(&self.player.view());
     }
 
     fn is_held(&self, key: &str) -> bool {
@@ -115,7 +112,10 @@ impl Game {
     }
 
     pub fn view(&self) -> View {
-        self.player.view(self.aim)
+        View {
+            aim: self.aim,
+            ..self.player.view()
+        }
     }
 
     /// `fps` is the number of frames of a second, or 0 when nobody knows it yet.

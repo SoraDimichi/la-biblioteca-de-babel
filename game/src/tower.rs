@@ -6,9 +6,16 @@
 
 use std::f32::consts::{FRAC_PI_3, TAU};
 
-use crate::shelf::{CASES, ROWS, WALLS};
+pub const WALLS: usize = 6;
+/// Bookcases side by side on one wall.
+pub const CASES: usize = 2;
+/// Shelves with books on one floor. Below them is one more shelf height of plain wood, because the stairs are in front of it.
+pub const SHELVES: usize = 5;
+pub const ROWS: usize = SHELVES + 1;
+/// Everything in the tower is made of pixels. This is their number in one meter.
+pub const FINE: usize = 16;
 
-/// A shelf is 1 high. A floor is five shelves with books, and one with plain wood behind the stairs.
+/// A shelf is 1 m high.
 pub const FLOOR_HEIGHT: f32 = ROWS as f32;
 /// Two stairs wind around the same shaft, one above the other. That makes them steep: a lap goes up two floors.
 pub const LAP_FLOORS: usize = WALLS * CASES / ROWS;
@@ -18,8 +25,11 @@ pub const LAP_HEIGHT: f32 = (WALLS * CASES) as f32;
 pub const LAP_STEPS: usize = WALLS * CASES * 5;
 pub const RISE: f32 = LAP_HEIGHT / LAP_STEPS as f32;
 /// A step is one board. It is this thick: one pixel.
-pub const BOARD: f32 = 1.0 / 16.0;
+pub const BOARD: f32 = 1.0 / FINE as f32;
 
+/// The length of a wall, and the pixel columns of one of its bookcases.
+pub const SIDE: f32 = 5.0;
+pub const CASE: usize = SIDE as usize * FINE / CASES;
 /// From the middle of the tower to a wall, to the round edge of the shaft, and to the railing.
 pub const WALL: f32 = 4.330_127;
 pub const SHAFT: f32 = WALL - 1.8;

@@ -1,13 +1,11 @@
 //! The person who walks over the map: where the feet are and where the eyes look.
 
 use crate::lens::STEEPEST;
-use crate::picture::View;
-use crate::shelf::Aim;
 use crate::tower::{LAP_FLOORS, LAP_HEIGHT, climb, keep_inside};
+use crate::view::View;
 
 /// Meters per second.
 const SPEED: f32 = 3.5;
-const EYE_HEIGHT: f32 = 2.0;
 
 pub struct Player {
     place: [f32; 2],
@@ -48,16 +46,9 @@ impl Player {
         self.place = place;
     }
 
-    pub fn view(&self, aim: Option<Aim>) -> View {
+    pub fn view(&self) -> View {
         let (sin, cos) = self.yaw.sin_cos();
-        View {
-            place: self.place,
-            height: climb(self.place) + EYE_HEIGHT,
-            forward: [cos, sin],
-            pitch: self.pitch,
-            floor: self.floor,
-            aim,
-        }
+        View::new(self.place, [cos, sin], self.pitch, self.floor)
     }
 }
 
@@ -68,7 +59,7 @@ mod tests {
     use std::f32::consts::{FRAC_PI_2, TAU};
 
     fn height(player: &Player) -> f32 {
-        player.floor as f32 * FLOOR_HEIGHT + player.view(None).height
+        player.floor as f32 * FLOOR_HEIGHT + player.view().height
     }
 
     /// Follows the stairs for one lap, and gives the heights of the eyes on the way.
@@ -114,10 +105,10 @@ mod tests {
     #[test]
     fn right_is_right_of_forward() {
         let mut player = Player::new();
-        let [fx, fy] = player.view(None).forward;
+        let [fx, fy] = player.view().forward;
         let right = |[x, y]: [f32; 2]| fx * y - fy * x;
         player.turn(0.1, 0.0);
-        assert!(right(player.view(None).forward) > 0.09);
+        assert!(right(player.view().forward) > 0.09);
         let [x, y] = player.place;
         player.walk(0.0, 1.0, 0.05);
         assert!(right([player.place[0] - x, player.place[1] - y]) > 0.1);
@@ -127,8 +118,8 @@ mod tests {
     fn eyes_do_not_look_straight_up_or_down() {
         let mut player = Player::new();
         player.turn(0.0, 100.0);
-        assert_eq!(player.view(None).pitch, STEEPEST);
+        assert_eq!(player.view().pitch, STEEPEST);
         player.turn(0.0, -100.0);
-        assert_eq!(player.view(None).pitch, -STEEPEST);
+        assert_eq!(player.view().pitch, -STEEPEST);
     }
 }

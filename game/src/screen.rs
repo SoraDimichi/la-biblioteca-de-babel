@@ -3,11 +3,14 @@
 //! Several copies of the game can play in step. They get the same keys and the same frames, so all of them see the same. Every
 //! copy paints only its part of the picture.
 
+use std::mem::replace;
+use std::ops::Range;
+
 use crate::game::Game;
-use crate::light::Light;
 use crate::pace::{Meter, Pace};
-use crate::picture::{self, View};
+use crate::picture;
 use crate::stack::Stack;
+use crate::view::View;
 
 /// A pause between two frames is not a long walk. In seconds.
 const LONGEST_STEP: f64 = 0.05;
@@ -19,7 +22,6 @@ pub struct Screen {
     pace: Pace,
     meter: Meter,
     stack: Stack,
-    light: Light,
     /// Width and height of the window, in pixels of the screen.
     window: [f64; 2],
     time: f64,
@@ -51,13 +53,11 @@ pub struct Strip<'a> {
 
 impl Screen {
     pub fn new() -> Self {
-        let mut light = Light::new();
         Self {
             game: Game::new(),
             pace: Pace::new(),
             meter: Meter::new(),
-            stack: Stack::new(&mut light),
-            light,
+            stack: Stack::new(),
             window: [0.0; 2],
             time: 0.0,
             overlay: String::new(),
@@ -81,53 +81,56 @@ impl Screen {
 
     /// Time is in milliseconds.
     pub fn frame(&mut self, time: f64) -> Frame<'_> {
+        self.play(time);
+        let is_written = self.write();
+        self.is_painted = self.paint();
+        Frame {
+            overlay: is_written.then_some(&self.overlay),
+            strip: self.is_painted.then(|| Strip {
+                pixels: &self.pixels,
+                first_column: self.columns().start,
+                size: self.size,
+            }),
+        }
+    }
+
+    fn play(&mut self, time: f64) {
+        let ms = time - replace(&mut self.time, time);
         self.meter.count(time);
-        let ms = time - self.time;
-        self.time = time;
         if self.is_painted {
             self.pace.add(ms);
         }
-        self.is_painted = false;
         self.game.step((ms / 1000.0).min(LONGEST_STEP) as f32);
+    }
 
+    /// Writes the overlay, and tells if it is new.
+    fn write(&mut self) -> bool {
+        let before = replace(&mut self.overlay, self.game.overlay(self.meter.fps));
+        self.overlay != before
+    }
+
+    /// Paints this part of the picture when it is a new picture, and tells if it did.
+    fn paint(&mut self) -> bool {
         let finest = (self.window[0] * self.window[1] / LARGEST).sqrt().ceil() as usize;
         let coarse = self.pace.coarse.max(finest);
-        let html = self.game.overlay(self.meter.fps);
-        let is_new = html != self.overlay;
-        self.overlay = html;
-        let overlay = is_new.then_some(self.overlay.as_str());
-        // an open book covers the picture
         let size = self.window.map(|side| (side as usize / coarse).max(1));
         let view = self.game.view();
+        // an open book covers the picture
         if self.game.is_reading() || (size, Some(view)) == (self.size, self.view) {
-            return Frame {
-                overlay,
-                strip: None,
-            };
+            return false;
         }
+        (self.size, self.view) = (size, Some(view));
+        let columns = self.columns();
+        self.pixels.resize(columns.len() * size[1], 0);
+        self.stack.follow(view.floor);
+        picture::paint(&mut self.pixels, size, columns, &view, &self.stack);
+        true
+    }
 
-        let [width, height] = size;
-        let [first, end] = [0, 1].map(|n| width * (self.part[0] + n) / self.part[1]);
-        self.pixels.resize((end - first) * height, 0);
-        self.stack.follow(view.floor, &mut self.light);
-        picture::paint(
-            &mut self.pixels,
-            size,
-            first..end,
-            &view,
-            &self.game.map,
-            &self.stack,
-            &self.light,
-        );
-        (self.size, self.view, self.is_painted) = (size, Some(view), true);
-        Frame {
-            overlay,
-            strip: Some(Strip {
-                pixels: &self.pixels,
-                first_column: first,
-                size,
-            }),
-        }
+    /// The columns of the picture that this copy paints.
+    fn columns(&self) -> Range<usize> {
+        let [start, end] = [0, 1].map(|n| self.size[0] * (self.part[0] + n) / self.part[1]);
+        start..end
     }
 }
 

@@ -1,11 +1,17 @@
 //! Follows one ray over the flat map of the tower, and tells a painter what the ray meets, from near to far.
 
+use std::array;
 use std::f32::consts::TAU;
+use std::sync::LazyLock;
 
-use crate::shelf::{CASES, WALLS};
-use crate::tower::{BOARD, LAP_HEIGHT, LAP_STEPS, RAILING, RISE, SHAFT, WALL, outward, slope};
+use crate::tower::{
+    BOARD, CASE, CASES, FINE, LAP_HEIGHT, LAP_STEPS, RAILING, RISE, SHAFT, SIDE, WALL, WALLS,
+    outward, slope,
+};
 use crate::wood;
 
+/// The light is this far behind the eyes.
+const LAMP: f32 = 0.3;
 /// The top of the handrail above the middle of a step, and its size.
 const RAIL_HEIGHT: f32 = 1.05;
 const RAIL_TALL: f32 = 0.06;
@@ -14,13 +20,59 @@ const RAIL_HALF: f32 = 0.035;
 /// the edge would paint scratches.
 const ABOVE: f32 = 0.015;
 
+/// Directions from the middle of the tower: to the walls, to the front edges of the steps, and to the balusters.
+struct Map {
+    walls: [[f32; 2]; WALLS],
+    edges: [[f32; 2]; LAP_STEPS],
+    balusters: [[f32; 2]; LAP_STEPS],
+}
+
+static MAP: LazyLock<Map> = LazyLock::new(|| {
+    let around = |step: f32| {
+        let (sin, cos) = (step / LAP_STEPS as f32 * TAU).sin_cos();
+        [cos, sin]
+    };
+    Map {
+        walls: array::from_fn(outward),
+        edges: array::from_fn(|n| around(n as f32)),
+        balusters: array::from_fn(|n| around(n as f32 + 0.5)),
+    }
+});
+
+/// Distances on a ray are along the view: a distance of 1 is one meter forward.
+#[derive(Clone, Copy)]
 pub struct Ray {
-    pub eye: [f32; 2],
-    /// Where the eyes look, and how far the ray goes to the right for every meter forward.
-    pub forward: [f32; 2],
-    pub right: f32,
-    /// The light, just behind the eyes.
-    pub lamp: [f32; 2],
+    eye: [f32; 2],
+    lamp: [f32; 2],
+    /// The way for a distance of 1, and its length, squared.
+    way: [f32; 2],
+    size: f32,
+}
+
+impl Ray {
+    /// The eyes look `forward`. The ray goes `right` meters to the right for every meter forward.
+    pub fn new([x, y]: [f32; 2], [fx, fy]: [f32; 2], right: f32) -> Self {
+        Self {
+            eye: [x, y],
+            lamp: [x - fx * LAMP, y - fy * LAMP],
+            way: [fx - fy * right, fy + fx * right],
+            size: 1.0 + right * right,
+        }
+    }
+
+    fn point(&self, at: f32) -> [f32; 2] {
+        [0, 1].map(|n| self.eye[n] + self.way[n] * at)
+    }
+
+    /// From the lamp to a place on the ray, over the map, squared.
+    pub fn far(&self, at: f32) -> f32 {
+        at * at * self.size + 2.0 * LAMP * at + LAMP * LAMP
+    }
+
+    /// What is `wide` to the right is less wide across a ray that goes to the side.
+    pub fn across(&self, wide: f32) -> f32 {
+        wide / self.size.sqrt()
+    }
 }
 
 /// One end of a floor or a ceiling.
@@ -34,19 +86,34 @@ pub struct End {
     pub spot: [f32; 2],
 }
 
+impl End {
+    fn below(self, height: f32) -> Self {
+        Self {
+            height: self.height - height,
+            ..self
+        }
+    }
+}
+
+/// The end of a ray, at a pixel column of a wall.
 pub struct WallPoint {
     pub at: f32,
     pub wall: usize,
-    /// From the left end to the right end of the wall, from 0 to 1, and how much of it a step of 1 to the right on the screen takes.
-    pub u: f32,
+    pub column: f32,
+    /// Columns that a ray passes when it goes one more meter to the right for every meter forward.
     pub spread: f32,
     pub plane: f32,
 }
 
 impl WallPoint {
-    /// The height of the lowest pixel of the wall picture. Every bookcase starts one shelf higher than the one before it.
+    /// The bookcase of this wall, from left to right.
+    pub fn case(&self) -> usize {
+        ((self.column / CASE as f32) as usize).min(CASES - 1)
+    }
+
+    /// The height of the lowest pixel of the wall. Every bookcase starts one shelf higher than the one before it.
     pub fn bottom(&self) -> f32 {
-        ((self.wall as f32 + self.u.clamp(0.0, 0.999_99)) * CASES as f32).floor()
+        (self.wall * CASES + self.case()) as f32
     }
 }
 
@@ -64,71 +131,44 @@ pub trait Painter {
     fn is_done(&self) -> bool;
 }
 
-pub struct Raycaster {
-    walls: [[f32; 2]; WALLS],
-    /// Directions from the middle to the front edges of the steps, and to the balusters.
-    edges: Vec<[f32; 2]>,
-    balusters: Vec<[f32; 2]>,
-}
-
-impl Raycaster {
-    pub fn new() -> Self {
-        let around = |step: f32| {
-            let (sin, cos) = (step / LAP_STEPS as f32 * TAU).sin_cos();
-            [cos, sin]
-        };
-        Self {
-            walls: [0, 1, 2, 3, 4, 5].map(outward),
-            edges: (0..LAP_STEPS).map(|n| around(n as f32)).collect(),
-            balusters: (0..LAP_STEPS).map(|n| around(n as f32 + 0.5)).collect(),
-        }
-    }
-
-    pub fn cast(&self, ray: &Ray, painter: &mut impl Painter) {
-        let [fx, fy] = ray.forward;
-        let way = [fx - fy * ray.right, fy + fx * ray.right];
-        let turn = if cross(ray.eye, way) < 0.0 { -1 } else { 1 };
-        let start = slope(ray.eye);
-        let mut walk = Walk {
-            map: self,
-            ray,
-            way,
-            painter,
-            turn,
-            start,
-            step: (start / RISE) as i32,
-            at: 0.0,
-        };
-        let end = walk.wall();
-        // the ray is nearest to the middle of the tower here
-        let size = dot(way, way);
-        let middle = -dot(ray.eye, way) / size;
-        let nearest = walk.point(middle);
-        let half = |radius: f32| ((radius * radius - dot(nearest, nearest)) / size).sqrt();
-        let [outer, inner, shaft] = [RAILING + RAIL_HALF, RAILING - RAIL_HALF, SHAFT].map(half);
-        // a circle that the ray does not meet has no half
-        if middle > 0.0 && outer > 0.0 {
-            walk.stairs(middle - outer);
-            if inner > 0.0 {
-                walk.rail(middle - inner);
-                if shaft > 0.0 {
-                    walk.stairs(middle - shaft);
-                    walk.jump(middle + shaft);
-                }
-                walk.stairs(middle + inner);
+/// Follows a ray over the map, and tells the painter everything that it meets.
+pub fn cast(ray: &Ray, painter: &mut impl Painter) {
+    let turn = if cross(ray.eye, ray.way) < 0.0 { -1 } else { 1 };
+    let start = slope(ray.eye);
+    let mut walk = Walk {
+        ray,
+        painter,
+        turn,
+        start,
+        step: (start / RISE) as i32,
+        at: 0.0,
+    };
+    let end = walk.wall();
+    // the ray is nearest to the middle of the tower here
+    let middle = -dot(ray.eye, ray.way) / ray.size;
+    let nearest = ray.point(middle);
+    let half = |radius: f32| ((radius * radius - dot(nearest, nearest)) / ray.size).sqrt();
+    let [outer, inner, shaft] = [RAILING + RAIL_HALF, RAILING - RAIL_HALF, SHAFT].map(half);
+    // a circle that the ray does not meet has no half
+    if middle > 0.0 && outer > 0.0 {
+        walk.stairs(middle - outer);
+        if inner > 0.0 {
+            walk.rail(middle - inner);
+            if shaft > 0.0 {
+                walk.stairs(middle - shaft);
+                walk.jump(middle + shaft);
             }
-            walk.rail(middle + outer);
+            walk.stairs(middle + inner);
         }
-        walk.stairs(end.at);
-        walk.painter.wall(end);
+        walk.rail(middle + outer);
     }
+    walk.stairs(end.at);
+    walk.painter.wall(end);
 }
 
 /// The way of one ray over the stairs.
 struct Walk<'a, P> {
-    map: &'a Raycaster,
     ray: &'a Ray,
-    way: [f32; 2],
     painter: &'a mut P,
     /// 1 when the ray turns up the stairs, -1 when it turns down.
     turn: i32,
@@ -139,15 +179,8 @@ struct Walk<'a, P> {
 }
 
 impl<P: Painter> Walk<'_, P> {
-    fn point(&self, at: f32) -> [f32; 2] {
-        [
-            self.ray.eye[0] + self.way[0] * at,
-            self.ray.eye[1] + self.way[1] * at,
-        ]
-    }
-
     fn slope_at(&self, at: f32) -> f32 {
-        let point = self.point(at);
+        let point = self.ray.point(at);
         // the ray never turns back: near the middle, only rounding could change the sign
         let angle = cross(self.ray.eye, point)
             .abs()
@@ -157,28 +190,27 @@ impl<P: Painter> Walk<'_, P> {
 
     /// The end of the ray.
     fn wall(&self) -> WallPoint {
-        let distance = |wall: &[f32; 2]| {
-            let speed = dot(self.way, *wall);
+        let distance = |wall: [f32; 2]| {
+            let speed = dot(self.ray.way, wall);
             if speed > 0.0 {
-                (WALL - dot(self.ray.eye, *wall)) / speed
+                (WALL - dot(self.ray.eye, wall)) / speed
             } else {
                 f32::INFINITY
             }
         };
-        let distances = [0, 1, 2, 3, 4, 5].map(|n| distance(&self.map.walls[n]));
+        let distances = MAP.walls.map(distance);
         let nearest = |a: usize, b: usize| if distances[b] < distances[a] { b } else { a };
         let wall = (1..WALLS).fold(0, nearest);
         let at = distances[wall];
-        let outward = self.map.walls[wall];
-        let along = cross(outward, self.point(at));
-        let speed = dot(self.way, outward);
+        let outward = MAP.walls[wall];
+        let along = cross(outward, self.ray.point(at));
+        let speed = dot(self.ray.way, outward);
         let from_eye = WALL - dot(self.ray.eye, outward);
-        // a side of the hexagon is as long as its corners are away from the middle
         WallPoint {
             at,
             wall,
-            u: along / 5.0 + 0.5,
-            spread: from_eye / (speed * speed) / 5.0,
+            column: (along + SIDE / 2.0) * FINE as f32,
+            spread: from_eye / (speed * speed) * FINE as f32,
             plane: WALL - dot(self.ray.lamp, outward),
         }
     }
@@ -200,11 +232,7 @@ impl<P: Painter> Walk<'_, P> {
                 spot: self.spot(at),
             });
             self.painter.floor(from, to);
-            let [from, to] = [from, to].map(|end| End {
-                height: end.height - BOARD,
-                ..end
-            });
-            self.painter.ceiling(from, to);
+            self.painter.ceiling(from.below(BOARD), to.below(BOARD));
             self.at = end;
             if next < until {
                 self.step += self.turn;
@@ -247,17 +275,16 @@ impl<P: Painter> Walk<'_, P> {
         let ahead = |slope: f32| (slope / RISE - 0.5) * turn as f32;
         let [first, last] = [ahead(up) - 0.2, ahead(self.slope_at(until)) + 0.2];
         for n in (first.ceil() as i32..=last.floor() as i32).map(|n| n * turn) {
-            let [x, y] = self.map.balusters[n.rem_euclid(LAP_STEPS as i32) as usize];
+            let [x, y] = MAP.balusters[n.rem_euclid(LAP_STEPS as i32) as usize];
             let way = [x * RAILING - self.ray.eye[0], y * RAILING - self.ray.eye[1]];
             // where the ray is nearest to its middle
-            let size = dot(self.way, self.way);
-            let at = dot(way, self.way) / size;
+            let at = dot(way, self.ray.way) / self.ray.size;
             self.under_rail(at.clamp(self.at, until));
             let heights = [
                 (n + 1) as f32 * RISE,
                 rail_top((n as f32 + 0.5) * RISE) - RAIL_TALL,
             ];
-            let aside = cross(self.way, way) / size.sqrt();
+            let aside = self.ray.across(cross(self.ray.way, way));
             self.painter.baluster(at, heights, aside);
         }
         self.under_rail(until);
@@ -266,22 +293,19 @@ impl<P: Painter> Walk<'_, P> {
     /// The handrail and the steps below it, up to a distance.
     fn under_rail(&mut self, until: f32) {
         let [start, end] = [self.at, until].map(|at| {
-            let (up, [x, y]) = (self.slope_at(at), self.point(at));
+            let (up, [x, y]) = (self.slope_at(at), self.ray.point(at));
             let across = (x.hypot(y) - RAILING + RAIL_HALF) / (2.0 * RAIL_HALF);
             self.sloped(at, rail_top(up), wood::on_rail(up, 1.0 + 3.0 * across))
         });
         // from above, the handrail hides the steps. From below, the steps hide the handrail
         self.painter.floor(start, end);
         self.stairs(until);
-        let [start, end] = [start, end].map(|end| End {
-            height: end.height - RAIL_TALL,
-            ..end
-        });
-        self.painter.ceiling(start, end);
+        self.painter
+            .ceiling(start.below(RAIL_TALL), end.below(RAIL_TALL));
     }
 
     fn edge(&self, step: i32) -> [f32; 2] {
-        self.map.edges[step.rem_euclid(LAP_STEPS as i32) as usize]
+        MAP.edges[step.rem_euclid(LAP_STEPS as i32) as usize]
     }
 
     /// Distance to the front edge of a step, or infinity when it is behind.
@@ -291,7 +315,7 @@ impl<P: Painter> Walk<'_, P> {
         if self.at == 0.0 && aside.abs() < ABOVE {
             return 0.0;
         }
-        let at = -aside / cross(self.way, edge);
+        let at = -aside / cross(self.ray.way, edge);
         if at > self.at - 1e-4 {
             at.max(self.at)
         } else {
@@ -301,20 +325,20 @@ impl<P: Painter> Walk<'_, P> {
 
     /// The place on the current step, in the picture of the wood.
     fn spot(&self, at: f32) -> [f32; 2] {
-        let (point, edge) = (self.point(at), self.edge(self.step));
+        let (point, edge) = (self.ray.point(at), self.edge(self.step));
         wood::on_step(self.step, dot(point, edge) - SHAFT, cross(edge, point))
     }
 
     /// Distance from the lamp to the plane of a round face.
     fn round_plane(&self) -> f32 {
-        let [x, y] = self.point(self.at);
+        let [x, y] = self.ray.point(self.at);
         let radius = x.hypot(y);
         (radius - dot(self.ray.lamp, [x, y]) / radius).abs()
     }
 
     /// An end of the handrail, which climbs all the time.
     fn sloped(&self, at: f32, height: f32, spot: [f32; 2]) -> End {
-        let [x, y] = self.point(at);
+        let [x, y] = self.ray.point(at);
         let steep = LAP_HEIGHT / TAU / (x * x + y * y);
         let [gx, gy] = [y * steep, -x * steep];
         let size = (1.0 + gx * gx + gy * gy).sqrt();
@@ -389,7 +413,6 @@ mod tests {
 
     #[test]
     fn rays_meet_the_same_things_as_tiny_steps() {
-        let raycaster = Raycaster::new();
         let mut random = SeededRandom::new(5);
         let mut number = |from: f32, to: f32| from + random.share() as f32 * (to - from);
         let mut wrong = vec![];
@@ -415,16 +438,10 @@ mod tests {
                 _ => number(0.0, TAU),
             };
             let (sin, cos) = angle.sin_cos();
-            let ray = Ray {
-                eye,
-                forward: [cos, sin],
-                right,
-                lamp: eye,
-            };
             let height = slope(eye) + 2.1;
             let rise = number(-steepest, steepest);
             let mut eyes = Eyes::new(height, rise * long);
-            raycaster.cast(&ray, &mut eyes);
+            cast(&Ray::new(eye, [cos, sin], right), &mut eyes);
             let (thing, at) = match (eyes.baluster, eyes.sight.hit) {
                 (Some((at, _)), _) => (Thing::Baluster, at),
                 (_, Some(Hit::Wall(point))) => (Thing::Wall, point.at),
@@ -475,14 +492,8 @@ mod tests {
         for aside in [-0.014, -0.005, -0.0006, 0.0006, 0.005, 0.014] {
             let eye = [3.4 * cos + aside * sin, 3.4 * sin - aside * cos];
             for right in (-40..40).map(|n| (n as f32 + 0.5) * 0.001) {
-                let ray = Ray {
-                    eye,
-                    forward: [cos, sin],
-                    right,
-                    lamp: eye,
-                };
                 let mut eyes = Eyes::new(2.4, -9.0);
-                Raycaster::new().cast(&ray, &mut eyes);
+                cast(&Ray::new(eye, [cos, sin], right), &mut eyes);
                 let Some(Hit::Wood(at, [_, y])) = eyes.sight.hit else {
                     panic!("no wood")
                 };
@@ -495,16 +506,11 @@ mod tests {
     fn grain_goes_on_from_the_side_of_a_board_to_its_top() {
         // on step 0, in front of step 1: its edge is at a height of 0.4
         let eye = [3.4, 0.05];
-        let ray = Ray {
-            eye,
-            forward: [0.0, 1.0],
-            right: 0.0,
-            lamp: eye,
-        };
+        let ray = Ray::new(eye, [0.0, 1.0], 0.0);
         let edge = 3.4 * (TAU / LAP_STEPS as f32).tan() - 0.05;
         let spot = |at: f32, height: f32| {
             let mut eyes = Eyes::new(2.0, (height - 2.0) / at);
-            Raycaster::new().cast(&ray, &mut eyes);
+            cast(&ray, &mut eyes);
             let Some(Hit::Wood(_, spot)) = eyes.sight.hit else {
                 panic!("no wood")
             };

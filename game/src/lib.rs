@@ -1,4 +1,5 @@
 mod address;
+mod brush;
 mod game;
 mod lens;
 mod light;
@@ -17,4 +18,5 @@ mod stack;
 
 mod text;
 mod tower;
+mod view;
 mod wood;

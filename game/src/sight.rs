@@ -1,37 +1,29 @@
 //! What the eyes point at: the middle of the picture. It uses the same rays as the picture, so the aimed book is the visible book.
 
-use crate::picture::View;
-use crate::raycaster::{End, Painter, Raycaster, WallPoint};
+use crate::raycaster::{End, Painter, WallPoint, cast};
 use crate::shelf::{Aim, book_at};
-use crate::tower::FLOOR_HEIGHT;
+use crate::tower::{FINE, FLOOR_HEIGHT};
+use crate::view::View;
 #[cfg(test)]
 use crate::wood::BALUSTER;
 
 /// Eyes read no books that are further away.
-const FARTHEST: f32 = 12.0;
+const REACH: f32 = 12.0;
 
 /// The book in the middle of the view. The steps and the handrail hide books. The thin balusters do not.
-pub fn aim(map: &Raycaster, view: &View) -> Option<Aim> {
-    let mut sight = Sight {
-        height: view.height,
-        rise: view.rise(),
-        hit: None,
-    };
-    map.cast(&view.ray(0.0), &mut sight);
+pub fn aim(view: &View) -> Option<Aim> {
+    let mut sight = Sight::new(view.height, view.rise());
+    cast(&view.ray(0.0), &mut sight);
     let Some(Hit::Wall(point)) = &sight.hit else {
         return None;
     };
-    if point.at / view.pitch.cos() > FARTHEST {
+    if point.at / view.pitch.cos() > REACH {
         return None;
     }
-    let floors = (sight.height_at(point.at) - point.bottom()) / FLOOR_HEIGHT;
-    let floor = view.floor + floors.floor() as i32;
-    book_at(
-        floor,
-        point.wall,
-        f64::from(point.u),
-        f64::from(floors - floors.floor()),
-    )
+    let above = sight.height_at(point.at) - point.bottom();
+    let floor = view.floor + above.div_euclid(FLOOR_HEIGHT) as i32;
+    let row = above.rem_euclid(FLOOR_HEIGHT) * FINE as f32;
+    book_at(floor, point.wall, point.column as usize, row as usize)
 }
 
 #[cfg_attr(
@@ -46,13 +38,21 @@ pub enum Hit {
 
 /// One line that rises by `rise` for every meter forward.
 pub struct Sight {
-    pub height: f32,
-    pub rise: f32,
+    height: f32,
+    rise: f32,
     pub hit: Option<Hit>,
 }
 
 impl Sight {
-    fn height_at(&self, at: f32) -> f32 {
+    pub fn new(height: f32, rise: f32) -> Self {
+        Self {
+            height,
+            rise,
+            hit: None,
+        }
+    }
+
+    pub fn height_at(&self, at: f32) -> f32 {
         self.height + self.rise * at
     }
 
@@ -117,11 +117,7 @@ pub struct Eyes {
 impl Eyes {
     pub fn new(height: f32, rise: f32) -> Self {
         Self {
-            sight: Sight {
-                height,
-                rise,
-                hit: None,
-            },
+            sight: Sight::new(height, rise),
             baluster: None,
         }
     }
@@ -163,28 +159,23 @@ mod tests {
     use super::*;
     use crate::lens::STEEPEST;
     use crate::random::SeededRandom;
-    use crate::shelf::{SHELVES, WALLS, WIDE};
-    use crate::tower::{LAP_FLOORS, WALL, climb, keep_inside, outward};
+    use crate::shelf::WIDE;
+    use crate::tower::{CASE, CASES, LAP_FLOORS, SHELVES, SIDE, WALL, WALLS, keep_inside, outward};
 
     /// Somebody on the stairs of floor 0 looks at a point.
     fn random_view(random: &mut SeededRandom, [x, y]: [f32; 2], height: f32) -> View {
         let place = keep_inside([(); 2].map(|_| random.share() as f32 * 10.0 - 5.0));
         let way = [x - place[0], y - place[1]];
         let far = way[0].hypot(way[1]);
-        let eyes = climb(place) + 2.0;
+        let level = View::new(place, way.map(|part| part / far), 0.0, 0);
         View {
-            place,
-            height: eyes,
-            forward: way.map(|part| part / far),
-            pitch: ((height - eyes) / far).atan(),
-            floor: 0,
-            aim: None,
+            pitch: ((height - level.height) / far).atan(),
+            ..level
         }
     }
 
     #[test]
     fn every_book_can_be_read() {
-        let map = Raycaster::new();
         let mut random = SeededRandom::new(9);
         for place in 0..WALLS * SHELVES * WIDE {
             let (wall, row, x) = (
@@ -192,24 +183,19 @@ mod tests {
                 place / WIDE % SHELVES + 1,
                 place % WIDE,
             );
-            let u = (x as f32 + 0.5) / WIDE as f32;
             let [ox, oy] = outward(wall);
-            let along = (u - 0.5) * 5.0;
+            let along = (x as f32 + 0.5) / FINE as f32 - SIDE / 2.0;
             let point = [ox * WALL - oy * along, oy * WALL + ox * along];
-            let bottom = ((wall as f32 + u) * 2.0).floor();
+            let bottom = (wall * CASES + x / CASE) as f32;
             // nobody walks on these floors: people read their books from the floors below and above
-            let books = [1, 1 - LAP_FLOORS as i32].map(|floor| {
-                (
-                    floor,
-                    book_at(floor, wall, u.into(), (row as f64 + 0.5) / 6.0),
-                )
-            });
+            let books = [1, 1 - LAP_FLOORS as i32]
+                .map(|floor| (floor, book_at(floor, wall, x, row * FINE)));
             let is_read = |_: u32| {
                 books.iter().any(|(floor, book)| {
                     let up = (3.2 + random.share() as f32 * 6.0) / 16.0;
                     let height = *floor as f32 * FLOOR_HEIGHT + bottom + row as f32 + up;
                     let view = random_view(&mut random, point, height);
-                    view.pitch.abs() < STEEPEST && aim(&map, &view) == *book
+                    view.pitch.abs() < STEEPEST && aim(&view) == *book
                 })
             };
             assert!((0..3000).any(is_read), "wall {wall}, row {row}, column {x}");
@@ -218,23 +204,18 @@ mod tests {
 
     #[test]
     fn far_books_are_out_of_reach() {
-        let map = Raycaster::new();
         let mut random = SeededRandom::new(2);
         let mut far = 0;
         for _ in 0..5000 {
             let height = random.share() as f32 * 30.0 - 15.0;
             let view = random_view(&mut random, [0.0, 0.0], height);
-            let mut sight = Sight {
-                height: view.height,
-                rise: view.rise(),
-                hit: None,
-            };
-            map.cast(&view.ray(0.0), &mut sight);
+            let mut sight = Sight::new(view.height, view.rise());
+            cast(&view.ray(0.0), &mut sight);
             let Some(Hit::Wall(point)) = sight.hit else {
                 continue;
             };
             if point.at.hypot(point.at * view.rise()) > 12.0 {
-                assert!(aim(&map, &view).is_none());
+                assert!(aim(&view).is_none());
                 far += 1;
             }
         }

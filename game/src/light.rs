@@ -14,9 +14,9 @@ const PRESS: f32 = 1.1;
 const WHITE: f32 = 0.14;
 const TOE: f32 = 0.06;
 
-/// Entries of the distance table for one meter.
-const FINE: f32 = 32.0;
+/// The distance table: its length in meters, and its entries for one meter.
 const FARTHEST: usize = 40;
+const ENTRIES: usize = 32;
 
 pub struct Light {
     /// By distance: the light for every meter between the lamp and the plane of a surface, and the light that comes from everywhere.
@@ -33,10 +33,13 @@ pub struct Light {
 
 pub type Color = [u8; 3];
 
+/// A pixel of the screen has red, green and blue, and it hides what is behind it.
+pub const BLACK: u32 = 0xff00_0000;
+
 impl Light {
     pub fn new() -> Self {
         let lamp = |n: usize| {
-            let far = (n as f32 / FINE).max(0.1);
+            let far = (n as f32 / ENTRIES as f32).max(0.1);
             [
                 POWER / (far * (far.powf(FALL) + NEAR)),
                 POWER * BOUNCE / (1.0 + far * far * 0.12),
@@ -49,7 +52,7 @@ impl Light {
         // a row can get its paint in several parts, and every part is rounded: 252 leaves room for that
         let screen = |n: usize| ((n as f32 / 1023.0).powf(2.0 / 2.2) * 252.0 + 0.5) as u32;
         Self {
-            lamp: (0..FARTHEST * FINE as usize + 2).map(lamp).collect(),
+            lamp: (0..FARTHEST * ENTRIES + 2).map(lamp).collect(),
             tints: (0..LEVELS).map(tint).collect(),
             screen: (0..1024).map(screen).collect(),
             known: vec![],
@@ -84,7 +87,7 @@ impl Light {
     /// The level on a surface. `far` is the distance to the lamp, squared, and `plane` is the distance from the lamp to the plane
     /// of the surface.
     pub fn level(&self, far: f32, plane: f32) -> f32 {
-        let place = (far.sqrt() * FINE).min((FARTHEST * FINE as usize) as f32);
+        let place = (far.sqrt() * ENTRIES as f32).min((FARTHEST * ENTRIES) as f32);
         let n = place as usize;
         let [[near_a, all_a], [near_b, all_b]] = [self.lamp[n], self.lamp[n + 1]];
         let part = place - n as f32;
@@ -110,7 +113,7 @@ impl Light {
             self.screen
                 [((part * press + part * WHITE / (1.0 + part * PRESS)).sqrt() * 1023.0) as usize]
         };
-        part(red) | part(green) << 8 | part(blue) << 16 | 0xff00_0000
+        BLACK | part(red) | part(green) << 8 | part(blue) << 16
     }
 }
 
@@ -124,31 +127,11 @@ mod tests {
             self.known.len()
         }
 
-        /// Everything has the same color.
-        pub fn even(gray: u32) -> Self {
-            Self {
-                screen: vec![gray; 1024],
-                ..Self::new()
-            }
-        }
-
-        /// The paints of the wood are different grays, and everything else is almost white.
-        pub fn by_wood(woods: u8) -> Self {
-            let color = |paint: u32| (paint.min(woods.into()) * 15 * 0x01_0101) | 0xff00_0000;
+        /// Every paint is one gray, at every level.
+        pub fn by_paint(gray: impl Fn(u32) -> u32) -> Self {
             Self {
                 colors: (0..256)
-                    .flat_map(|paint| vec![color(paint); LEVELS])
-                    .collect(),
-                ..Self::new()
-            }
-        }
-
-        /// Every paint has its number as its gray.
-        pub fn by_number() -> Self {
-            let color = |paint: u32| (paint * 0x01_0101) | 0xff00_0000;
-            Self {
-                colors: (0..256)
-                    .flat_map(|paint| vec![color(paint); LEVELS])
+                    .flat_map(|paint| [BLACK | (gray(paint) * 0x01_0101); LEVELS])
                     .collect(),
                 ..Self::new()
             }
