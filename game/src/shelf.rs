@@ -1,6 +1,7 @@
 //! The book randomizer: what the books of a shelf look like, and which book is where on a wall.
 
 use crate::address::Address;
+use crate::light::{Color, Light};
 use crate::random::SeededRandom;
 
 pub const WALLS: usize = 6;
@@ -17,9 +18,9 @@ pub const ROWS: usize = SHELVES + 1;
 const TALL: usize = 16;
 const FOOT: usize = 3;
 const CASE: usize = WIDE / CASES;
-pub const WALL_BYTES: usize = WIDE * HIGH * 4;
+/// Pixels of one wall.
+pub const WALL: usize = WIDE * HIGH;
 
-type Color = [u8; 3];
 const COVERS: [Color; 6] = [
     [158, 34, 28],
     [122, 64, 32],
@@ -38,6 +39,7 @@ const WOOD: [Color; 5] = [
     [140, 104, 62],
 ];
 const BACK: [Color; 4] = [[36, 27, 17], [32, 24, 15], [40, 30, 19], [29, 22, 14]];
+const SHADES: [f64; 6] = [0.74, 0.82, 0.90, 0.99, 1.08, 1.16];
 /// A height that is listed twice comes twice as often.
 const HEIGHTS: [usize; 9] = [6, 8, 9, 10, 10, 11, 11, 12, 12];
 
@@ -57,7 +59,7 @@ struct Label {
 }
 
 /// A book that the eyes point at.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Aim {
     pub address: Address,
     /// Left, bottom, right and top of the book, in pixels of its wall.
@@ -77,7 +79,7 @@ fn random_shelf(random: &mut SeededRandom) -> Vec<Spine> {
         let color = random.one(&covers);
         last = Some(color);
         let height = random.one(&HEIGHTS);
-        let shade = 0.74 + random.share() * 0.42;
+        let shade = random.one(&SHADES);
         let label = (random.share() < 0.4).then(|| {
             let from = height - random.int(3, 5);
             let color = if random.share() < 0.3 {
@@ -119,41 +121,49 @@ fn random_edges(random: &mut SeededRandom, case: usize) -> Vec<[usize; 2]> {
     edges.array_windows().copied().collect()
 }
 
-/// Paints the six walls of one floor: red, green, blue and alpha of every pixel, lowest row first.
-pub fn paint_floor(floor: i32, pixels: &mut [u8]) {
-    let (rows, _) = pixels.as_chunks_mut::<{ WALL_BYTES / ROWS }>();
-    for (place, row) in rows.iter_mut().enumerate() {
-        let shelf = SHELVES - place % ROWS;
-        let mut random = SeededRandom::new(
-            Address {
-                floor,
-                wall: place / ROWS,
-                shelf,
-                book: 0,
+/// Paints the six walls of one floor. Every pixel gets the number of a paint. The pixels go column by column, and every
+/// column starts at the bottom.
+pub fn paint_floor(floor: i32, light: &mut Light, pixels: &mut [u8]) {
+    let (walls, _) = pixels.as_chunks_mut::<WALL>();
+    for (place, wall) in walls.iter_mut().enumerate() {
+        for row in 0..ROWS {
+            let shelf = SHELVES - row;
+            let mut random = SeededRandom::new(
+                Address {
+                    floor,
+                    wall: place,
+                    shelf,
+                    book: 0,
+                }
+                .seed(),
+            );
+            let mut row = Row {
+                pixels: wall,
+                bottom: row * TALL,
+                light,
+            };
+            if shelf == SHELVES {
+                // long planks behind the stairs
+                row.paint_wood(&mut random, 24, |x, y| {
+                    Some(if is_post(x) {
+                        1.0
+                    } else if y % 5 == 0 {
+                        0.3
+                    } else {
+                        0.5
+                    })
+                });
+                continue;
             }
-            .seed(),
-        );
-        if shelf == SHELVES {
-            // long planks behind the stairs
-            paint_wood(&mut random, row, 24, |x, y| {
-                Some(if is_post(x) {
-                    1.0
-                } else if y % 5 == 0 {
-                    0.3
-                } else {
-                    0.5
-                })
+            let spines = random_shelf(&mut random);
+            row.paint_wood(&mut random, 6, |x, y| match y {
+                1 => Some(0.62),
+                2 => Some(1.0),
+                _ => is_post(x).then_some(1.0),
             });
-            continue;
-        }
-        let spines = random_shelf(&mut random);
-        paint_wood(&mut random, row, 6, |x, y| match y {
-            1 => Some(0.62),
-            2 => Some(1.0),
-            _ => is_post(x).then_some(1.0),
-        });
-        for spine in &spines {
-            paint_book(spine, row);
+            for spine in &spines {
+                row.paint_book(spine);
+            }
         }
     }
 }
@@ -163,47 +173,53 @@ fn is_post(x: usize) -> bool {
     x.is_multiple_of(CASE) || (x + 1).is_multiple_of(CASE)
 }
 
-/// One tone of wood runs over a few pixels, up to `grain`. `light` gives the light of the wood at a pixel. Without wood
-/// there is the dark back of the bookcase.
-fn paint_wood(
-    random: &mut SeededRandom,
-    row: &mut [u8],
-    grain: usize,
-    light: impl Fn(usize, usize) -> Option<f64>,
-) {
-    for y in 0..TALL {
-        let (mut tone, mut end) = (WOOD[0], 0);
-        for x in 0..WIDE {
-            if x == end {
-                (tone, end) = (random.one(&WOOD), x + random.int(grain / 3, grain));
+/// The pixels of one shelf in the picture of a wall.
+struct Row<'a> {
+    pixels: &'a mut [u8],
+    bottom: usize,
+    light: &'a mut Light,
+}
+
+impl Row<'_> {
+    /// One tone of wood runs over a few pixels, up to `grain`. `bright` gives the brightness of the wood at a pixel. Without
+    /// wood there is the dark back of the bookcase.
+    fn paint_wood(
+        &mut self,
+        random: &mut SeededRandom,
+        grain: usize,
+        bright: impl Fn(usize, usize) -> Option<f64>,
+    ) {
+        for y in 0..TALL {
+            let (mut tone, mut end) = (WOOD[0], 0);
+            for x in 0..WIDE {
+                if x == end {
+                    (tone, end) = (random.one(&WOOD), x + random.int(grain / 3, grain));
+                }
+                let (color, bright) =
+                    bright(x, y).map_or_else(|| (random.one(&BACK), 1.0), |bright| (tone, bright));
+                let paint = self.light.number(color, bright);
+                self.pixels[x * HIGH + self.bottom + y] = paint;
             }
-            let (color, light) =
-                light(x, y).map_or_else(|| (random.one(&BACK), 1.0), |light| (tone, light));
-            put(row, x, y, color, light);
         }
     }
-}
 
-fn paint_book(spine: &Spine, row: &mut [u8]) {
-    for y in 0..spine.height {
-        let label = spine
-            .label
-            .as_ref()
-            .filter(|label| (label.from..label.to).contains(&y));
-        let color = label.map_or(spine.color, |label| label.color);
-        let foot = if y == 0 { 0.78 } else { 1.0 };
-        for x in spine.from..spine.to {
-            let is_left_half = (x - spine.from) * 2 < spine.to - spine.from;
-            let side = if is_left_half { 1.0 } else { 0.74 };
-            put(row, x, FOOT + y, color, spine.shade * side * foot);
+    fn paint_book(&mut self, spine: &Spine) {
+        for y in 0..spine.height {
+            let label = spine
+                .label
+                .as_ref()
+                .filter(|label| (label.from..label.to).contains(&y));
+            let color = label.map_or(spine.color, |label| label.color);
+            let foot = if y == 0 { 0.78 } else { 1.0 };
+            let [left, right] =
+                [1.0, 0.74].map(|side| self.light.number(color, spine.shade * side * foot));
+            for x in spine.from..spine.to {
+                let is_left_half = (x - spine.from) * 2 < spine.to - spine.from;
+                self.pixels[x * HIGH + self.bottom + FOOT + y] =
+                    if is_left_half { left } else { right };
+            }
         }
     }
-}
-
-fn put(row: &mut [u8], x: usize, y: usize, color: Color, light: f64) {
-    let at = (y * WIDE + x) * 4;
-    let [red, green, blue] = color.map(|part| (f64::from(part) * light) as u8);
-    row[at..at + 4].copy_from_slice(&[red, green, blue, 255]);
 }
 
 /// The book at a point of a wall. `u` goes from left to right and `v` from the bottom to the top, both from 0 to 1.
@@ -242,9 +258,9 @@ mod tests {
         (0..2000).map(|seed| random_shelf(&mut SeededRandom::new(seed)))
     }
 
-    fn painted(floor: i32) -> Vec<u8> {
-        let mut pixels = vec![0; WALLS * WALL_BYTES];
-        paint_floor(floor, &mut pixels);
+    fn painted(floor: i32, light: &mut Light) -> Vec<u8> {
+        let mut pixels = vec![0; WALLS * WALL];
+        paint_floor(floor, light, &mut pixels);
         pixels
     }
 
@@ -293,24 +309,33 @@ mod tests {
 
     #[test]
     fn one_floor_always_looks_the_same() {
-        assert!(painted(12) == painted(12));
+        let mut light = Light::new();
+        assert!(painted(12, &mut light) == painted(12, &mut light));
     }
 
     #[test]
     fn every_shelf_looks_different() {
-        let floors = [-1, 0, 1].map(painted).concat();
-        let rows: HashSet<_> = floors.chunks(WALL_BYTES / ROWS).collect();
+        let mut light = Light::new();
+        let floors = [-1, 0, 1].map(|floor| painted(floor, &mut light)).concat();
+        let row = |wall: &[u8], row: usize| {
+            wall.chunks(HIGH)
+                .flat_map(|column| column[row * TALL..][..TALL].to_vec())
+                .collect::<Vec<_>>()
+        };
+        let rows: HashSet<_> = floors
+            .chunks(WALL)
+            .flat_map(|wall| (0..ROWS).map(move |n| row(wall, n)))
+            .collect();
         assert_eq!(rows.len(), 3 * WALLS * ROWS);
     }
 
     #[test]
     fn aim_finds_the_book_that_is_painted_there() {
-        for (wall, picture) in painted(-7).chunks(WALL_BYTES).enumerate() {
-            let is_book = |x, y| {
-                !BACK
-                    .iter()
-                    .any(|tone| picture[(y * WIDE + x) * 4..].starts_with(tone))
-            };
+        let mut light = Light::new();
+        let pixels = painted(-7, &mut light);
+        let back = BACK.map(|tone| light.number(tone, 1.0));
+        for (wall, picture) in pixels.chunks(WALL).enumerate() {
+            let is_book = |x: usize, y: usize| !back.contains(&picture[x * HIGH + y]);
             for (shelf, x) in (0..SHELVES)
                 .flat_map(|shelf| (0..WIDE).map(move |x| (shelf, x)))
                 .filter(|(_, x)| !is_post(*x))

@@ -1,6 +1,6 @@
 # La Biblioteca de Babel
 
-A first-person exploration game inside Jorge Luis Borges' [Library of Babel](https://en.wikipedia.org/wiki/The_Library_of_Babel) — an infinite hexagonal tower where every possible book exists.
+A 2.5D first-person exploration game inside Jorge Luis Borges' [Library of Babel](https://en.wikipedia.org/wiki/The_Library_of_Babel) — an infinite hexagonal tower where every possible book exists.
 
 **[Play it here](https://soradimichi.github.io/la-biblioteca-de-babel/)**
 
@@ -28,12 +28,14 @@ Walk the spiral. Pick a book. Read gibberish — or perhaps find meaning.
 ## Technical
 
 - The game is Rust, compiled to WebAssembly. It has no dependencies.
-- The page is one TypeScript file. It sends keys, mouse and time to the game, and it draws with WebGL 2.
+- It is a 2.5D raycaster: a flat map, and one ray for every column of the picture. It uses no 3D models and no graphics card.
+- The spiral is a mathematical trick. The height of the stairs follows from the angle around the shaft, so the floor rises when you walk around.
+- Rust paints every pixel. The page is one TypeScript file: it sends keys, mouse and time to the game, and shows the picture.
 - The only light is just behind your eyes. Far things are black.
 - The stairs wind up around a round shaft, like in a lighthouse. In front of every bookcase they climb exactly one shelf, so all shelves line up and the stairs never cover a book.
 - A randomizer makes the books of every shelf from the address of the shelf. The same address always gives the same books.
 - Babel text: 25 symbols (22 letters, space, comma, period), 410 pages in every book
-- The download is about 39 KB. A slow computer gets a picture with fewer pixels.
+- The download is about 49 KB. A slow computer gets a picture with larger pixels.
 
 ## Development
 
@@ -57,23 +59,24 @@ GitHub Actions compiles the WebAssembly. Every push to `main` puts the game with
 The page is only a screen, a keyboard and a mouse. The game decides everything.
 
 ```
-src/main.ts      The page: WebGL calls, HTML, keys and mouse
+src/main.ts      The page: shows the picture, sends keys and mouse
 game/src/
   page.rs        The other side of src/main.ts: all functions between the page and the game
   screen.rs      What changed on the screen since the last frame
   game.rs        Walking, aiming and reading: what every key does
   player.rs      Feet and eyes of the person
-  tower.rs       Shape of the tower, height of the stairs, walls, and what the eyes point at
+  tower.rs       The flat map, and the trick that makes the stairs rise
+  raycaster.rs   Follows a ray over the map, from near to far
+  picture.rs     Paints the columns of the picture
+  sight.rs       Finds the book that the eyes point at
+  light.rs       Light, and the prepared colors of all paints
   shelf.rs       The book randomizer
   stack.rs       Pictures of the books on all floors in sight
   text.rs        Text of every page
   address.rs     Address of a book, and its seed
   random.rs      Random numbers from a seed (xoshiro128**)
   overlay.rs     HTML of the address line, the hint and the open book
-  view.rs        Numbers for the shaders
-  tower.vert     Vertex shader
-  tower.frag     Fragment shader: light and colors
-  pace.rs        Size of the picture on slow computers
+  pace.rs        Size of the pixels on slow computers
 ```
 
 More detail is in [SPEC.md](SPEC.md).

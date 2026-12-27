@@ -1,15 +1,21 @@
-//! The person who walks: where the feet are and where the eyes look.
+//! The person who walks over the map: where the feet are and where the eyes look.
 
+use crate::picture::View;
+use crate::shelf::Aim;
 use crate::tower::{LAP_FLOORS, LAP_HEIGHT, climb, keep_inside};
 
 /// Meters per second.
-const SPEED: f64 = 3.5;
-const EYE_HEIGHT: f64 = 2.0;
+const SPEED: f32 = 3.5;
+const EYE_HEIGHT: f32 = 2.0;
+/// Up and down, the picture only slides. More than this looks wrong.
+const HIGHEST_RISE: f32 = 1.2;
 
 pub struct Player {
-    place: [f64; 2],
-    yaw: f64,
-    pitch: f64,
+    place: [f32; 2],
+    /// The direction of the eyes on the map, in radians.
+    yaw: f32,
+    /// How much the middle of the view rises for every meter forward.
+    rise: f32,
     pub floor: i32,
 }
 
@@ -18,19 +24,18 @@ impl Player {
         Self {
             place: [-3.766, -0.8],
             yaw: 5.89,
-            pitch: -0.05,
+            rise: -0.05,
             floor: 0,
         }
     }
 
-    /// Turns the eyes, in radians.
-    pub fn turn(&mut self, right: f64, up: f64) {
+    pub fn turn(&mut self, right: f32, up: f32) {
         self.yaw += right;
-        self.pitch = (self.pitch + up).clamp(-1.45, 1.45);
+        self.rise = (self.rise + up).clamp(-HIGHEST_RISE, HIGHEST_RISE);
     }
 
     /// `forward` and `right` go from -1 to 1.
-    pub fn walk(&mut self, forward: f64, right: f64, seconds: f64) {
+    pub fn walk(&mut self, forward: f32, right: f32, seconds: f32) {
         let (sin, cos) = self.yaw.sin_cos();
         let way = SPEED * seconds;
         let [x, y] = self.place;
@@ -44,19 +49,16 @@ impl Player {
         self.place = place;
     }
 
-    pub fn eye(&self) -> [f64; 3] {
-        [self.place[0], self.place[1], climb(self.place) + EYE_HEIGHT]
-    }
-
-    /// Directions of the eyes: right, up and forward.
-    pub fn axes(&self) -> [[f64; 3]; 3] {
+    pub fn view(&self, aim: Option<Aim>) -> View {
         let (sin, cos) = self.yaw.sin_cos();
-        let (rise, flat) = self.pitch.sin_cos();
-        [
-            [-sin, cos, 0.0],
-            [-cos * rise, -sin * rise, flat],
-            [cos * flat, sin * flat, rise],
-        ]
+        View {
+            place: self.place,
+            height: climb(self.place) + EYE_HEIGHT,
+            forward: [cos, sin],
+            rise: self.rise,
+            floor: self.floor,
+            aim,
+        }
     }
 }
 
@@ -64,14 +66,14 @@ impl Player {
 mod tests {
     use super::*;
     use crate::tower::FLOOR_HEIGHT;
-    use std::f64::consts::{FRAC_PI_2, TAU};
+    use std::f32::consts::{FRAC_PI_2, TAU};
 
-    fn height(player: &Player) -> f64 {
-        f64::from(player.floor) * FLOOR_HEIGHT + player.eye()[2]
+    fn height(player: &Player) -> f32 {
+        player.floor as f32 * FLOOR_HEIGHT + player.view(None).height
     }
 
     /// Follows the stairs for one lap, and gives the heights of the eyes on the way.
-    fn lap(player: &mut Player, forward: f64, seconds: f64) -> Vec<f64> {
+    fn lap(player: &mut Player, forward: f32, seconds: f32) -> Vec<f32> {
         let angle = |player: &Player| player.place[1].atan2(player.place[0]);
         let mut walked = 0.0;
         let mut heights = vec![height(player)];
@@ -103,31 +105,31 @@ mod tests {
     #[test]
     fn eyes_rise_evenly() {
         let heights = lap(&mut Player::new(), 1.0, 1.0 / 60.0);
-        let rises: Vec<_> = heights.windows(2).map(|pair| pair[1] - pair[0]).collect();
-        assert!(rises.iter().all(|rise| (0.02..0.05).contains(rise)));
+        assert!(
+            heights
+                .windows(2)
+                .all(|pair| (0.02..0.05).contains(&(pair[1] - pair[0])))
+        );
     }
 
     #[test]
     fn right_is_right_of_forward() {
         let mut player = Player::new();
-        let [right, _, forward] = player.axes();
+        let [fx, fy] = player.view(None).forward;
+        let right = |[x, y]: [f32; 2]| fx * y - fy * x;
         player.turn(0.1, 0.0);
-        let [_, _, turned] = player.axes();
-        let part = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-        assert!(part(turned, right) > 0.09 && part(turned, forward) < 1.0);
-        let start = player.place;
+        assert!(right(player.view(None).forward) > 0.09);
+        let [x, y] = player.place;
         player.walk(0.0, 1.0, 0.05);
-        assert!(
-            (player.place[0] - start[0]) * right[0] + (player.place[1] - start[1]) * right[1] > 0.0
-        );
+        assert!(right([player.place[0] - x, player.place[1] - y]) > 0.1);
     }
 
     #[test]
-    fn eyes_look_almost_straight_up_and_down() {
+    fn eyes_do_not_look_straight_up_or_down() {
         let mut player = Player::new();
         player.turn(0.0, 100.0);
-        assert!((0.99..1.0).contains(&player.axes()[2][2]));
+        assert_eq!(player.view(None).rise, HIGHEST_RISE);
         player.turn(0.0, -100.0);
-        assert!((-1.0..-0.99).contains(&player.axes()[2][2]));
+        assert_eq!(player.view(None).rise, -HIGHEST_RISE);
     }
 }

@@ -1,7 +1,7 @@
 {
   "name": "la-biblioteca-de-babel",
   "version": "1.0.0",
-  "description": "Library of Babel exploration game",
+  "description": "2.5D Library of Babel exploration game",
   "type": "module",
   "scripts": {
     "wasm": "cargo build --release --target wasm32-unknown-unknown --manifest-path game/Cargo.toml",

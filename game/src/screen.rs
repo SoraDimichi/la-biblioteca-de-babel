@@ -1,66 +1,103 @@
 //! The screen: what the page must change to show the game.
 
 use crate::game::Game;
+use crate::light::Light;
+use crate::pace::Pace;
+use crate::picture::{self, View};
 use crate::stack::Stack;
-use crate::view::View;
+
+/// A pause between two frames is not a long walk. In seconds.
+const LONGEST_STEP: f64 = 0.05;
 
 pub struct Screen {
     pub game: Game,
+    pace: Pace,
     stack: Stack,
+    light: Light,
+    time: f64,
     overlay: String,
-    size: [u32; 2],
+    /// Columns and rows of the picture, and its pixels.
+    size: [usize; 2],
+    pixels: Vec<u32>,
+    /// The view in the picture.
+    view: Option<View>,
+    /// The last frame painted a picture.
+    is_painted: bool,
 }
 
-/// One frame. It has only the things that are not on the screen yet.
+/// One frame. It has only the things that changed.
 pub struct Frame<'a> {
     pub overlay: Option<&'a str>,
-    pub size: Option<[u32; 2]>,
-    /// The number of the first new picture, and the pixels of all new pictures.
-    pub pictures: Option<(usize, &'a [u8])>,
-    /// An open book covers the picture, so there is no view.
-    pub view: Option<View>,
+    pub size: Option<[usize; 2]>,
+    pub pixels: Option<&'a [u32]>,
 }
 
 impl Screen {
     pub fn new() -> Self {
         Self {
             game: Game::new(),
+            pace: Pace::new(),
             stack: Stack::new(),
+            light: Light::new(),
+            time: 0.0,
             overlay: String::new(),
             size: [0; 2],
+            pixels: vec![],
+            view: None,
+            is_painted: false,
         }
     }
 
-    /// The graphics card is new and empty.
-    pub fn forget_pictures(&mut self) {
-        self.stack = Stack::new();
-        self.size = [0; 2];
-    }
+    /// Time is in milliseconds, and the window is in CSS pixels.
+    pub fn frame(&mut self, time: f64, window: [f64; 2]) -> Frame<'_> {
+        let ms = time - self.time;
+        self.time = time;
+        if self.is_painted {
+            self.pace.add(ms);
+        }
+        self.is_painted = false;
+        self.game.step((ms / 1000.0).min(LONGEST_STEP) as f32);
 
-    /// Time is in milliseconds, the window is in CSS pixels, and `density` is the number of screen pixels in one of them.
-    pub fn frame(&mut self, time: f64, window: [f64; 2], density: f64) -> Frame<'_> {
-        self.game.step(time);
-        let html = self.game.overlay();
+        let html = self
+            .game
+            .overlay([self.pace.fps() as u32, 100 / self.pace.coarse as u32]);
         let is_new = html != self.overlay;
         self.overlay = html;
         let overlay = is_new.then_some(self.overlay.as_str());
+        // an open book covers the picture
         if self.game.is_reading() {
             return Frame {
                 overlay,
                 size: None,
-                pictures: None,
-                view: None,
+                pixels: None,
             };
         }
-        let scale = density.min(2.0) * self.game.pace.scale;
-        let size = window.map(|side| (side * scale).round().max(1.0) as u32);
+
+        let size = window.map(|side| (side as usize / self.pace.coarse).max(1));
         let is_resized = size != self.size;
-        self.size = size;
+        let view = self.game.view();
+        if is_resized || self.view != Some(view) {
+            self.pixels.resize(size[0] * size[1], 0);
+            self.stack.follow(view.floor, &mut self.light);
+            picture::paint(
+                &mut self.pixels,
+                size,
+                &view,
+                &self.game.map,
+                &self.stack,
+                &self.light,
+            );
+            (self.size, self.view, self.is_painted) = (size, Some(view), true);
+            return Frame {
+                overlay,
+                size: is_resized.then_some(size),
+                pixels: Some(&self.pixels),
+            };
+        }
         Frame {
             overlay,
-            size: is_resized.then_some(size),
-            pictures: self.stack.follow(self.game.player.floor),
-            view: Some(self.game.view(window[0] / window[1])),
+            size: None,
+            pixels: None,
         }
     }
 }
@@ -68,107 +105,69 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shelf::{WALL_BYTES, WALLS, paint_floor};
-    use crate::stack::place;
-    use crate::tower::LAP_FLOORS;
 
-    const WINDOW: [f64; 2] = [800.0, 600.0];
-
-    /// Follows the stairs up for one frame, with the keys and the mouse.
-    fn climb(game: &mut Game) {
-        let [x, y, _] = game.player.eye();
-        let [_, _, [to_x, to_y, _]] = game.player.axes();
-        let to_the_wall = (to_x * x + to_y * y) / (x.hypot(y) * to_x.hypot(to_y));
-        game.input("MouseX", to_the_wall.asin() * 400.0);
-        game.input("KeyW", 1.0);
-    }
+    const WINDOW: [f64; 2] = [160.0, 90.0];
 
     /// A screen that already shows the game.
     fn shown() -> Screen {
         let mut screen = Screen::new();
-        screen.frame(16.0, WINDOW, 1.0);
+        screen.frame(16.0, WINDOW);
         screen
     }
 
     #[test]
     fn first_frame_has_everything() {
         let mut screen = Screen::new();
-        let frame = screen.frame(16.0, WINDOW, 1.0);
+        let frame = screen.frame(16.0, WINDOW);
         assert!(frame.overlay.unwrap().contains("click to look around"));
-        assert_eq!(frame.size, Some([800, 600]));
-        assert_eq!(
-            frame.pictures.map(|(first, pixels)| (first, pixels.len())),
-            Some((0, 21 * WALLS * WALL_BYTES))
-        );
-        assert!(frame.view.is_some());
+        assert_eq!(frame.size, Some([160, 90]));
+        assert_eq!(frame.pixels.unwrap().len(), 160 * 90);
     }
 
     #[test]
-    fn next_frame_has_only_the_view() {
-        let mut screen = shown();
-        let frame = screen.frame(32.0, WINDOW, 1.0);
-        assert!(
-            frame.overlay.is_none()
-                && frame.size.is_none()
-                && frame.pictures.is_none()
-                && frame.view.is_some()
-        );
+    fn nothing_changes_when_nobody_moves() {
+        let frame = &mut shown();
+        let frame = frame.frame(32.0, WINDOW);
+        assert!(frame.overlay.is_none() && frame.size.is_none() && frame.pixels.is_none());
     }
 
     #[test]
-    fn picture_follows_the_window_and_the_density_of_the_screen() {
+    fn a_step_brings_a_new_picture() {
         let mut screen = shown();
-        assert_eq!(
-            screen.frame(32.0, [500.0, 300.0], 1.0).size,
-            Some([500, 300])
-        );
-        assert_eq!(
-            screen.frame(48.0, [500.0, 300.0], 1.5).size,
-            Some([750, 450])
-        );
-        assert_eq!(
-            screen.frame(64.0, [500.0, 300.0], 3.0).size,
-            Some([1000, 600])
-        );
-        assert_eq!(screen.frame(80.0, [0.0, 0.0], 1.0).size, Some([1, 1]));
+        screen.game.input("KeyW", 1.0);
+        let frame = screen.frame(32.0, WINDOW);
+        assert!(frame.pixels.is_some() && frame.size.is_none());
     }
 
     #[test]
-    fn slow_machine_gets_a_smaller_picture() {
+    fn picture_follows_the_window() {
         let mut screen = shown();
-        let sizes: Vec<_> = (1..30)
-            .filter_map(|n| screen.frame(f64::from(n) * 100.0, WINDOW, 1.0).size)
+        let frame = screen.frame(32.0, [50.0, 30.0]);
+        assert_eq!(
+            (frame.size, frame.pixels.map(<[u32]>::len)),
+            (Some([50, 30]), Some(1500))
+        );
+        assert_eq!(screen.frame(48.0, [0.0, 0.0]).size, Some([1, 1]));
+    }
+
+    #[test]
+    fn slow_machine_gets_larger_pixels() {
+        let mut screen = shown();
+        screen.game.input("ArrowRight", 1.0);
+        let sizes: Vec<_> = (1..15)
+            .filter_map(|n| screen.frame(f64::from(n) * 100.0, WINDOW).size)
             .collect();
-        assert!(sizes[0][0] < 400 && sizes[0][1] < 300, "{sizes:?}");
+        assert_eq!(sizes[0], [80, 45]);
     }
 
     #[test]
-    fn a_lap_up_brings_the_books_of_the_new_floors() {
+    fn long_pause_is_one_short_step() {
         let mut screen = shown();
-        let mut shown_pictures = vec![0; 21 * WALLS * WALL_BYTES];
-        let mut keep = |frame: Frame| {
-            if let Some((first, pixels)) = frame.pictures {
-                shown_pictures[first * WALL_BYTES..][..pixels.len()].copy_from_slice(pixels);
-            }
-        };
-        screen.forget_pictures();
-        keep(screen.frame(32.0, WINDOW, 1.0));
-        let mut time = 32.0;
-        screen.game.input("Lock", 1.0);
-        while screen.game.player.floor < LAP_FLOORS as i32 {
-            climb(&mut screen.game);
-            time += 50.0;
-            keep(screen.frame(time, WINDOW, 1.0));
-        }
-        // the first frame had the floors from -10 to 10
-        for floor in [11, 12] {
-            let mut expected = vec![0; WALLS * WALL_BYTES];
-            paint_floor(floor, &mut expected);
-            assert!(
-                shown_pictures[place(floor) * WALLS * WALL_BYTES..][..expected.len()] == expected,
-                "floor {floor}"
-            );
-        }
+        let [x, y] = screen.game.view().place;
+        screen.game.input("KeyW", 1.0);
+        screen.frame(60_000.0, WINDOW);
+        let after = screen.game.view().place;
+        assert!((after[0] - x).hypot(after[1] - y) < 0.2);
     }
 
     #[test]
@@ -176,25 +175,27 @@ mod tests {
         let mut screen = shown();
         screen.game.input("Lock", 1.0);
         screen.game.input("Click", 1.0);
-        let frame = screen.frame(32.0, [500.0, 300.0], 1.0);
+        let frame = screen.frame(32.0, [50.0, 30.0]);
         assert!(frame.overlay.unwrap().contains("<h1>"));
-        assert!(frame.view.is_none() && frame.size.is_none());
+        assert!(frame.pixels.is_none() && frame.size.is_none());
         screen.game.input("Space", 1.0);
-        let frame = screen.frame(48.0, [500.0, 300.0], 1.0);
+        let frame = screen.frame(48.0, [50.0, 30.0]);
         assert!(!frame.overlay.unwrap().contains("<h1>"));
-        assert!(frame.view.is_some() && frame.size.is_some());
+        assert!(frame.pixels.is_some() && frame.size.is_some());
     }
 
     #[test]
-    fn new_graphics_card_gets_all_pictures_again() {
+    fn a_lap_up_shows_new_floors() {
+        // the same place two floors higher has other books
         let mut screen = shown();
-        screen.forget_pictures();
-        let frame = screen.frame(32.0, WINDOW, 1.0);
-        assert_eq!(frame.size, Some([800, 600]));
-        assert_eq!(
-            frame.pictures.map(|(first, pixels)| (first, pixels.len())),
-            Some((0, 21 * WALLS * WALL_BYTES))
-        );
-        assert!(frame.overlay.is_none());
+        let before = screen.pixels.clone();
+        screen.game.player.floor += 2;
+        screen.frame(32.0, WINDOW);
+        let changed = before
+            .iter()
+            .zip(&screen.pixels)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(changed * 4 > before.len(), "{changed}");
     }
 }

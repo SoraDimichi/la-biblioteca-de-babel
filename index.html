@@ -7,7 +7,9 @@
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
       html, body { height: 100%; overflow: hidden; background: #030202; color: #dcc7a0; font-family: Georgia, "Times New Roman", "Noto Serif", serif; cursor: default; }
-      canvas, main, article { position: fixed; inset: 0; width: 100%; height: 100%; }
+      main, article { position: fixed; inset: 0; width: 100%; height: 100%; }
+      /* the canvas lies on its side: its rows are the columns of the picture */
+      canvas { position: fixed; left: 0; top: 0; width: 100vh; height: 100vw; transform: matrix(0, 1, 1, 0, 0, 0); transform-origin: 0 0; image-rendering: pixelated; }
 
       .dot { position: fixed; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: currentColor; opacity: .8; }
       .hint, .address, .speed { position: fixed; left: 0; right: 0; text-align: center; font-size: 14px; letter-spacing: .06em; text-shadow: 0 0 12px #000, 0 0 5px #000, 0 0 2px #000; }

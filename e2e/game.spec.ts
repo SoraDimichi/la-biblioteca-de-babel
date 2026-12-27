@@ -2,30 +2,24 @@ import { test, expect, type Page } from "@playwright/test";
 
 // The game has its own tests in game/src. These tests check that the page gives it a screen, a keyboard and a mouse.
 
-/** A small copy of the picture: 80 x 60 pixels, with red, green, blue and alpha of each. */
+/** A small copy of the picture: 60 x 80 pixels, with red, green, blue and alpha of each. */
 function readPicture(page: Page) {
-  return page.evaluate(async () => {
-    // the game draws earlier in the same frame, so the picture is still there
-    await new Promise(requestAnimationFrame);
+  return page.evaluate(() => {
     const canvas = document.querySelector("canvas");
-    const copy = new OffscreenCanvas(80, 60).getContext("2d");
+    const copy = new OffscreenCanvas(60, 80).getContext("2d");
     if (!canvas || !copy) return [];
-    copy.drawImage(canvas, 0, 0, 80, 60);
-    return [...copy.getImageData(0, 0, 80, 60).data];
+    copy.drawImage(canvas, 0, 0, 60, 80);
+    return [...copy.getImageData(0, 0, 60, 80).data];
   });
 }
 
 /** The number of pixels with the pale color of the frame around the aimed book. */
 function countFramePixels(page: Page) {
-  return page.evaluate(async () => {
-    await new Promise(requestAnimationFrame);
+  return page.evaluate(() => {
     const canvas = document.querySelector("canvas");
-    if (!canvas) return 0;
-    const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext("2d");
-    copy?.drawImage(canvas, 0, 0);
-    const colors = new Uint32Array(copy?.getImageData(0, 0, canvas.width, canvas.height).data.buffer ?? []);
-    const isPale = (color: number) => (color & 255) > 250 && Math.abs(((color >> 8) & 255) - 240) < 4 && Math.abs(((color >> 16) & 255) - 204) < 4;
-    return colors.filter(isPale).length;
+    const picture = canvas?.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height);
+    const colors = new Uint32Array(picture?.data.buffer ?? []);
+    return colors.filter((color) => color === 0xffccf0fc).length;
   });
 }
 
@@ -37,6 +31,17 @@ function compare(a: number[], b: number[]) {
 /** Address of the book that the eyes point at. The list is empty when there is no such book. */
 function readAddress(page: Page) {
   return page.locator(".address").allTextContents();
+}
+
+/** Keeps a list of all drawing contexts that the page asks for. */
+function listContexts() {
+  const contexts: string[] = [];
+  Object.assign(window, { contexts });
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...options: Parameters<typeof getContext>) {
+    if (this.isConnected) contexts.push(options[0]);
+    return getContext.apply(this, options);
+  } as typeof getContext;
 }
 
 /** The mouse is free until a click, and free again after Escape. This only pretends: a real lock makes headless frames slow. */
@@ -64,6 +69,7 @@ test.describe("Library of Babel", () => {
     });
     page.on("pageerror", (error) => errors.push(error.message));
     await page.addInitScript(pretendToLockTheMouse);
+    await page.addInitScript(listContexts);
   });
 
   test.describe("open", () => {
@@ -82,7 +88,8 @@ test.describe("Library of Babel", () => {
     });
 
     test("the picture follows the window", async ({ page }) => {
-      const ratio = () => page.locator("canvas").evaluate((canvas: HTMLCanvasElement) => canvas.width / canvas.height);
+      // the canvas lies on its side: its rows are the columns of the picture
+      const ratio = () => page.locator("canvas").evaluate((canvas: HTMLCanvasElement) => canvas.height / canvas.width);
       expect(await ratio()).toBeCloseTo(800 / 600, 1);
       await page.setViewportSize({ width: 900, height: 300 });
       await expect.poll(ratio).toBeCloseTo(3, 1);
@@ -139,7 +146,8 @@ test.describe("Library of Babel", () => {
       await turn(-600, 0);
       await expect(page.locator(".address")).toContainText("Floor 0");
       await expect.poll(() => countFramePixels(page)).toBeGreaterThan(20);
-      await turn(0, 1000);
+      // down to the steps
+      await turn(212, 1000);
       await expect(page.locator(".address")).toHaveCount(0);
       await expect.poll(() => countFramePixels(page)).toBe(0);
     });
@@ -172,19 +180,9 @@ test.describe("Library of Babel", () => {
       expect((right?.x ?? 0) + (right?.width ?? 0)).toBeLessThanOrEqual(480);
     });
 
-    test("the same picture comes back after the graphics card was lost", async ({ page }) => {
-      const before = await readPicture(page);
-      const isLost = await page.evaluate(async () => {
-        const gl = document.querySelector("canvas")?.getContext("webgl2");
-        const card = gl?.getExtension("WEBGL_lose_context");
-        card?.loseContext();
-        const isLost = gl?.isContextLost();
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        card?.restoreContext();
-        return isLost;
-      });
-      expect(isLost).toBe(true);
-      await expect.poll(async () => compare(await readPicture(page), before)).toBeLessThan(3);
+    test("the game stays 2.5D: the page never asks for a 3D context", async ({ page }) => {
+      const contexts = await page.evaluate(() => (window as unknown as { contexts: string[] }).contexts);
+      expect(contexts).toEqual(["2d"]);
     });
   });
 
@@ -193,21 +191,22 @@ test.describe("Library of Babel", () => {
       HTMLCanvasElement.prototype.getContext = () => null;
     });
     await page.goto("/");
-    await expect(page.locator("main")).toContainText("no WebGL 2");
+    await expect(page.locator("main")).toContainText("This browser cannot draw");
   });
 
   test("says when it stops", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator(".address")).toBeVisible();
     await page.evaluate(() => {
-      WebGL2RenderingContext.prototype.drawArraysInstanced = () => {
-        throw new Error("the card is on fire");
+      CanvasRenderingContext2D.prototype.putImageData = () => {
+        throw new Error("the screen is on fire");
       };
     });
-    await expect(page.locator("main")).toContainText("the card is on fire");
+    await page.keyboard.down("ArrowLeft");
+    await expect(page.locator("main")).toContainText("the screen is on fire");
     // later errors do not hide the reason
     await page.mouse.move(300, 300);
     await page.keyboard.press("KeyW");
-    await expect(page.locator("main")).toContainText("the card is on fire");
+    await expect(page.locator("main")).toContainText("the screen is on fire");
   });
 });

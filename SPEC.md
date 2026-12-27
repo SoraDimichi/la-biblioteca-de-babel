@@ -2,7 +2,7 @@
 
 ## Goal
 
-A first-person walk inside the Library of Babel by Jorge Luis Borges. The tower has no top and no bottom. Every wall is full of books. You walk, you pick a book, and you read it.
+A 2.5D first-person walk inside the Library of Babel by Jorge Luis Borges. The tower has no top and no bottom. Every wall is full of books. You walk, you pick a book, and you read it.
 
 The game is quiet, very simple and beautiful. It is fast on every computer.
 
@@ -28,52 +28,59 @@ The game is quiet, very simple and beautiful. It is fast on every computer.
 | Text on the screen | A dot in the middle, the address of the aimed book, and a hint until the mouse is locked |
 | Open book | Two pages on old paper, with page numbers. It covers the full screen, and both pages fit into every window. |
 
+## 2.5D
+
+The game is a raycaster on a flat map. It has no 3D models, no triangles and no 3D camera, and it does not use the graphics card.
+
+- **Map:** a hexagon of walls with a round shaft in the middle. No height is in the map.
+- **One ray for every column of the picture.** The ray goes over the map from near to far. Everything that it meets fills rows of this column.
+- **The spiral is a trick.** The height of the stairs follows from the angle around the middle. When you walk around the shaft, the floor under you rises. Everything repeats with every floor, so one map is enough for a tower without end.
+- **Up and down, the picture slides.** Upright lines always stay upright.
+- **Light:** every paint has a prepared color for 1024 levels of brightness.
+
 ## Architecture
 
-The page is only a screen, a keyboard and a mouse. The game is WebAssembly, and it decides everything. The page contains no rule of the game.
+The page is only a screen, a keyboard and a mouse. The game is WebAssembly, and it does everything, also every pixel. The page contains no rule of the game.
 
 The two sides meet in two files: `src/main.ts` (the page) and `game/src/page.rs` (the game).
 
 | The page calls the game | Meaning |
 |-------------------------|---------|
-| `start()` | Send everything that never changes. The page calls it again after the browser lost the graphics card. |
 | `input(size, value)` | A control changed. The page writes the name of the control to the address from `inbox()` first. |
-| `frame(time, width, height, density)` | Move the game on to this time and draw it |
+| `frame(time, width, height)` | Move the game on to this time and show it |
 
 | The game calls the page | Meaning |
 |-------------------------|---------|
-| `program` | Compile the two shaders |
-| `mesh` | Store the triangles of one floor |
-| `pictures` | Make an empty stack of wall pictures |
-| `paint` | Replace some pictures of the stack |
+| `show` | Show the pixels of the picture, column by column |
 | `resize` | Change the size of the picture |
-| `draw` | Draw the mesh once for every floor in sight |
 | `overlay` | Replace the HTML above the picture |
 
 All pointers and sizes are plain numbers. No code generator and no extra package is necessary.
 
-Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has the rules. `Screen` (`game/src/screen.rs`) compares the game with the last frame and gives a `Frame`: only the things that changed. Unit tests run both without a page.
+Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has the rules. `Raycaster` (`game/src/raycaster.rs`) follows a ray and tells a painter what the ray meets. There are two painters: one paints a column of the picture (`picture.rs`), and one finds the aimed book (`sight.rs`). `Screen` (`game/src/screen.rs`) compares the game with the last frame and gives a `Frame`: only the things that changed. Unit tests run all of this without a page.
 
 ## Rules that must stay
 
-1. **One address is one book.** Floor, wall, shelf and book give the seed of the text and of the look. The text of every page is the same as in the first version of the game. A test compares it with old pages.
-2. **The aimed book is the visible book.** The game sends a ray from the eyes through the same triangles that it draws. Steps hide books. The thin railing does not. Books more than 12 m away are out of reach.
-3. **The feet stay on the steps.** The height of the eyes follows the stairs. The difference to the real step is about half a step or less.
-4. **An open book stops the walk.** While a book is open, the person does not walk and does not turn.
-5. **The stairs cover no book.** The stairs climb exactly one shelf in front of one bookcase, and there is only plain wood behind them.
+1. **The game is 2.5D.** It stays a raycaster on a flat map. 3D models and a 3D camera are not allowed. When a wish looks impossible in 2.5D, find a mathematical trick. A test checks that the page never asks for a 3D context.
+2. **One address is one book.** Floor, wall, shelf and book give the seed of the text and of the look. The text of every page is the same as in the first version of the game. A test compares it with old pages.
+3. **The aimed book is the visible book.** The aim uses the same rays as the picture. Steps and the handrail hide books. The thin bars do not. Books more than 12 m away are out of reach.
+4. **The feet stay on the steps.** The height of the eyes follows the stairs. The difference to the real step is about half a step or less.
+5. **An open book stops the walk.** While a book is open, the person does not walk and does not turn.
+6. **The stairs cover no book.** The stairs climb exactly one shelf in front of one bookcase, and there is only plain wood behind them.
 
 ## Speed
 
-- The game draws 21 floors: the current floor, 10 above and 10 below. More floors do not change the picture, because they are black.
+- Things come from near to far, and every row of a column gets paint only once. When a column is full, its ray ends.
+- When nothing changes, the game paints nothing.
 - When the floor changes, the game paints only the books of the floors that came into sight.
-- The game measures the frames of every second. When a normal frame takes more than 24 ms, it draws fewer pixels. After some good seconds it tries more pixels again. When fewer pixels do not help, it goes back to the full picture.
+- The game measures the frames of every second. When a normal frame takes more than 24 ms, one pixel of the picture covers 2 x 2 pixels of the page, then 3 x 3, at most 4 x 4. After some good seconds it tries smaller pixels again. When larger pixels do not help, it goes back to the full picture.
 
 ## Tests
 
 | Command | What it checks |
 |---------|----------------|
-| `npm test` | The rules of the game and the content of a frame, in Rust, without a browser |
-| `npm run test:e2e` | The page in a real browser: picture, frame around the aimed book, window size, keys, mouse, an open book, a lost graphics card, error messages |
+| `npm test` | The rules of the game and the picture, in Rust, without a browser. Two tests check the raycaster: tiny steps through the mathematical tower, and lines of sight for every pixel. |
+| `npm run test:e2e` | The page in a real browser: picture, no 3D context, frame around the aimed book, window size, keys, mouse, an open book, error messages |
 
 ## Build and publish
 

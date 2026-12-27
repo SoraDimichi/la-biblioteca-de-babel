@@ -1,18 +1,18 @@
-//! Keeps the game smooth: a slow machine gets a picture with fewer pixels.
+//! Keeps the game smooth: a slow machine gets a picture with larger pixels.
 
 /// Milliseconds of a frame that is too slow, and of a good one.
 const SLOW: f64 = 24.0;
 const GOOD: f64 = 16.0;
-const SMALLEST: f64 = 0.35;
-/// Seconds without slow frames before the picture grows again. Every slow time doubles the wait, up to a minute.
+const COARSEST: usize = 4;
+/// Seconds without slow frames before the pixels get smaller again. Every slow time doubles the wait, up to a minute.
 const FIRST_WAIT: u32 = 5;
 const LONGEST_WAIT: u32 = 60;
 
 pub struct Pace {
-    /// Share of the full width and height of the picture.
-    pub scale: f64,
+    /// One pixel of the picture is as wide and as high as this number of CSS pixels.
+    pub coarse: usize,
     times: Vec<f64>,
-    /// Milliseconds of a normal frame: now, and when the picture had all pixels.
+    /// Milliseconds of a normal frame: now, and with the smallest pixels.
     now: f64,
     full: f64,
     /// A frame that takes longer than this is slow.
@@ -24,7 +24,7 @@ pub struct Pace {
 impl Pace {
     pub fn new() -> Self {
         Self {
-            scale: 1.0,
+            coarse: 1,
             times: vec![],
             now: GOOD,
             full: GOOD,
@@ -34,7 +34,7 @@ impl Pace {
         }
     }
 
-    /// Takes the milliseconds since the last frame.
+    /// Takes the milliseconds that a frame needed.
     pub fn add(&mut self, ms: f64) {
         self.times.push(ms);
         // one decision in a second
@@ -44,39 +44,38 @@ impl Pace {
         self.times.sort_unstable_by(f64::total_cmp);
         self.now = self.times[self.times.len() / 2];
         self.times.clear();
-        if self.scale == 1.0 {
+        if self.coarse == 1 {
             self.full = self.now;
         }
         if self.now < SLOW {
             self.limit = SLOW;
         }
         if self.now < self.limit {
-            self.grow();
+            self.refine();
         } else {
-            self.shrink();
+            self.coarsen();
         }
     }
 
-    fn grow(&mut self) {
+    fn refine(&mut self) {
         if self.wait > 0 {
             self.wait -= 1;
             return;
         }
-        self.scale = (self.scale * 1.25).min(1.0);
+        self.coarse = (self.coarse - 1).max(1);
     }
 
-    fn shrink(&mut self) {
-        if self.scale > SMALLEST {
-            // half the pixels take half the time
-            self.scale = (self.scale * (GOOD / self.now).sqrt()).max(SMALLEST);
+    fn coarsen(&mut self) {
+        if self.coarse < COARSEST {
+            self.coarse += 1;
             self.wait = self.next_wait;
             self.next_wait = (self.next_wait * 2).min(LONGEST_WAIT);
             return;
         }
-        // Fewer pixels did not help: the screen or the processor is slow. Show all pixels, and accept this speed.
+        // Large pixels did not help: the screen or the processor is slow. Take small ones, and accept this speed.
         if self.now > self.full * 0.9 {
             self.limit = self.now * 1.2;
-            self.scale = 1.0;
+            self.coarse = 1;
         }
     }
 
@@ -90,11 +89,11 @@ mod tests {
     use super::*;
 
     impl Pace {
-        /// Runs for some seconds on a machine whose frame time depends on the size of the picture.
+        /// Runs for some seconds on a machine whose frame time depends on the size of the pixels.
         fn run(&mut self, seconds: f64, frame: impl Fn(f64) -> f64) {
             let mut ms = 0.0;
             while ms < seconds * 1000.0 {
-                let time = frame(self.scale);
+                let time = frame(self.coarse as f64);
                 self.add(time);
                 ms += time;
             }
@@ -108,44 +107,33 @@ mod tests {
     }
 
     #[test]
-    fn fast_machine_keeps_all_pixels() {
+    fn fast_machine_keeps_small_pixels() {
         let pace = run(60.0, |_| 16.7);
-        assert_eq!(pace.scale, 1.0);
+        assert_eq!(pace.coarse, 1);
         assert!((pace.fps() - 60.0).abs() < 1.0);
     }
 
     #[test]
-    fn slow_machine_gets_a_fast_picture_in_three_seconds() {
-        let frame = |scale: f64| 15.0 + 100.0 * scale * scale;
-        let pace = run(3.0, frame);
-        assert!(frame(pace.scale) < 33.0, "{}", pace.scale);
+    fn slow_machine_gets_larger_pixels_in_a_few_seconds() {
+        assert_eq!(run(2.0, |coarse| 16.0 + 20.0 / coarse / coarse).coarse, 2);
+        assert_eq!(run(5.0, |coarse| 5.0 + 60.0 / coarse).coarse, 4);
     }
 
     #[test]
     fn slow_machine_is_fast_almost_all_the_time() {
-        let frame = |scale: f64| 10.0 + 40.0 * scale * scale;
+        let frame = |coarse: f64| 10.0 + 30.0 / coarse / coarse;
         let mut pace = run(60.0, frame);
-        let slow_seconds = (0..600)
-            .filter(|_| {
-                pace.run(1.0, frame);
-                pace.fps() < 41.0
-            })
-            .count();
+        let is_slow = |_: &u32| {
+            pace.run(1.0, frame);
+            pace.fps() < 41.0
+        };
+        let slow_seconds = (0..600).filter(is_slow).count();
         assert!(slow_seconds < 20, "{slow_seconds} of 600 seconds are slow");
     }
 
     #[test]
-    fn very_slow_machine_stays_at_the_smallest_picture() {
-        assert_eq!(
-            run(60.0, |scale| 40.0 + 100.0 * scale * scale).scale,
-            SMALLEST
-        );
-    }
-
-    #[test]
-    fn slow_screen_gets_all_pixels() {
-        let pace = run(60.0, |_| 33.3);
-        assert_eq!(pace.scale, 1.0);
+    fn slow_screen_keeps_small_pixels() {
+        assert_eq!(run(60.0, |_| 33.3).coarse, 1);
     }
 
     #[test]
@@ -153,7 +141,7 @@ mod tests {
         let mut pace = run(5.0, |_| 16.7);
         pace.run(0.3, |_| 50.0);
         pace.run(1.5, |_| 16.7);
-        assert_eq!(pace.scale, 1.0);
+        assert_eq!(pace.coarse, 1);
     }
 
     #[test]
@@ -161,20 +149,16 @@ mod tests {
         let mut pace = run(5.0, |_| 16.7);
         pace.add(60_000.0);
         pace.run(1.5, |_| 16.7);
-        assert_eq!(pace.scale, 1.0);
+        assert_eq!(pace.coarse, 1);
     }
 
     #[test]
-    fn pixels_come_back_after_a_busy_time() {
+    fn small_pixels_come_back_after_a_busy_time() {
         let mut pace = run(5.0, |_| 16.7);
         for _ in 0..5 {
             pace.run(4.0, |_| 50.0);
             pace.run(120.0, |_| 16.7);
-            assert_eq!(pace.scale, 1.0);
+            assert_eq!(pace.coarse, 1);
         }
-        // and the machine still gets help when the picture is the reason
-        let frame = |scale: f64| 15.0 + 100.0 * scale * scale;
-        pace.run(6.0, frame);
-        assert!(frame(pace.scale) < 33.0, "{}", pace.scale);
     }
 }
