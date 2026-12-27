@@ -1,21 +1,24 @@
-//! The pictures of the walls on all floors in sight.
+//! The pictures of everything in sight: the walls of the floors, and the stone, which is the same on every floor.
 
 use crate::light::Light;
 use crate::shelf::{HIGH, WALL, WALLS, paint_floor};
+use crate::stone::Stone;
 
 /// Floors in sight: the current one, and the same number above and below.
 const FLOORS: i32 = 11;
 const FLOOR: usize = WALLS * WALL;
 
 pub struct Stack {
+    pub stone: Stone,
     floors: Vec<Option<i32>>,
     /// Numbers of paints.
     pixels: Vec<u8>,
 }
 
 impl Stack {
-    pub fn new() -> Self {
+    pub fn new(light: &mut Light) -> Self {
         Self {
+            stone: Stone::new(light),
             floors: vec![None; FLOORS as usize],
             pixels: vec![0; FLOORS as usize * FLOOR],
         }
@@ -52,8 +55,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn numbers_of_all_paints_fit_into_a_byte() {
+        let mut light = Light::new();
+        let mut stack = Stack::new(&mut light);
+        for floor in 0..20 {
+            stack.follow(floor * FLOORS, &mut light);
+        }
+        assert!(light.count() <= 256, "{}", light.count());
+    }
+
+    #[test]
     fn every_floor_in_sight_has_its_own_books() {
-        let (mut stack, mut light) = (Stack::new(), Light::new());
+        let mut light = Light::new();
+        let mut stack = Stack::new(&mut light);
         for floor in [0, 1, 2, 1, 0, -1, -2, 500, 499] {
             stack.follow(floor, &mut light);
         }

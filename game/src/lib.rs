@@ -13,5 +13,6 @@ mod screen;
 mod shelf;
 mod sight;
 mod stack;
+mod stone;
 mod text;
 mod tower;

@@ -18,9 +18,6 @@ const TOE: f32 = 0.06;
 const FINE: f32 = 32.0;
 const FARTHEST: usize = 40;
 
-/// The stairs have this number of paints.
-const SURFACES: usize = 6;
-
 pub struct Light {
     /// By distance: the light for every meter between the lamp and the plane of a surface, and the light that comes from everywhere.
     lamp: Vec<[f32; 2]>,
@@ -28,9 +25,9 @@ pub struct Light {
     tints: Vec<[f32; 3]>,
     /// By the root of a brightness: the number for the screen.
     screen: Vec<u32>,
-    /// The paints of the walls: a color, and how bright it is.
+    /// The paints: a color, and how bright it is.
     known: Vec<(Color, f64)>,
-    /// The color on the screen, by paint and level. The surfaces of the stairs are the first paints.
+    /// The color on the screen, by paint and level.
     colors: Vec<u32>,
 }
 
@@ -51,58 +48,37 @@ impl Light {
         };
         // a row can get its paint in several parts, and every part is rounded: 252 leaves room for that
         let screen = |n: usize| ((n as f32 / 1023.0).powf(2.0 / 2.2) * 252.0 + 0.5) as u32;
-        let mut light = Self {
+        Self {
             lamp: (0..FARTHEST * FINE as usize + 2).map(lamp).collect(),
             tints: (0..LEVELS).map(tint).collect(),
             screen: (0..1024).map(screen).collect(),
             known: vec![],
             colors: vec![],
-        };
-        let surfaces = [
-            [0.34, 0.255, 0.165],
-            [0.62, 0.47, 0.30],
-            [0.26, 0.195, 0.13],
-            [0.42, 0.315, 0.20],
-            [0.23, 0.125, 0.065],
-            [0.10, 0.085, 0.075],
-        ];
-        for paint in surfaces {
-            light.add(paint);
         }
-        light
     }
 
-    /// The number of a paint for walls. The same paint always has the same number.
+    /// The number of a paint. The same paint always has the same number.
     pub fn number(&mut self, color: Color, bright: f64) -> u8 {
         let known = self
             .known
             .iter()
-            .position(|known| *known == (color, bright))
-            .unwrap_or_else(|| {
-                self.known.push((color, bright));
-                self.add(
-                    color.map(|part| (f64::from(part) * bright / 255.0).min(1.0).powf(2.2) as f32),
-                );
-                self.known.len() - 1
-            });
-        (SURFACES + known) as u8
-    }
-
-    fn add(&mut self, paint: [f32; 3]) {
-        let colors: Vec<_> = (0..LEVELS)
-            .map(|level| self.color(paint, level as f32))
-            .collect();
-        self.colors.extend(colors);
+            .position(|known| *known == (color, bright));
+        let number = known.unwrap_or_else(|| {
+            let paint =
+                color.map(|part| (f64::from(part) * bright / 255.0).min(1.0).powf(2.2) as f32);
+            let colors: Vec<_> = (0..LEVELS)
+                .map(|level| self.color(paint, level as f32))
+                .collect();
+            self.colors.extend(colors);
+            self.known.push((color, bright));
+            self.known.len() - 1
+        });
+        number as u8
     }
 
     /// The color of a paint at a level.
     pub fn shade(&self, paint: u8, level: f32) -> u32 {
         self.colors[usize::from(paint) * LEVELS + level as usize]
-    }
-
-    /// The colors of a paint, by level.
-    pub fn colors(&self, paint: u8) -> &[u32] {
-        &self.colors[usize::from(paint) * LEVELS..][..LEVELS]
     }
 
     /// The level on a surface. `far` is the distance to the lamp, squared, and `plane` is the distance from the lamp to the plane
@@ -143,14 +119,27 @@ mod tests {
     use super::*;
 
     impl Light {
+        /// The number of paints.
+        pub fn count(&self) -> usize {
+            self.known.len()
+        }
+
         /// Everything has the same color.
         pub fn even(gray: u32) -> Self {
-            let color = (gray * 0x01_0101) | 0xff00_0000;
-            let light = Self::new();
             Self {
                 screen: vec![gray; 1024],
-                colors: vec![color; LEVELS * SURFACES],
-                ..light
+                ..Self::new()
+            }
+        }
+
+        /// The paints of the stone are different grays, and everything else is almost white.
+        pub fn by_stone(stones: u8) -> Self {
+            let color = |paint: u32| (paint.min(stones.into()) * 15 * 0x01_0101) | 0xff00_0000;
+            Self {
+                colors: (0..256)
+                    .flat_map(|paint| vec![color(paint); LEVELS])
+                    .collect(),
+                ..Self::new()
             }
         }
 
@@ -163,21 +152,6 @@ mod tests {
                     .collect(),
                 ..Self::new()
             }
-        }
-
-        /// Every surface of the stairs has its own gray, and all walls have the same.
-        pub fn by_paint() -> Self {
-            let color = |paint: usize| (Self::gray(paint as u8) * 0x01_0101) | 0xff00_0000;
-            Self {
-                colors: (0..256)
-                    .flat_map(|paint| vec![color(paint); LEVELS])
-                    .collect(),
-                ..Self::new()
-            }
-        }
-
-        pub fn gray(paint: u8) -> u32 {
-            (u32::from(paint).min(SURFACES as u32) + 1) * 20
         }
     }
 
@@ -217,7 +191,7 @@ mod tests {
         let red = light.number([200, 0, 0], 1.0);
         let dark_red = light.number([200, 0, 0], 0.5);
         assert!(red != dark_red && light.number([200, 0, 0], 1.0) == red);
-        let shine = |paint: u8| light.colors(paint)[500] & 255;
+        let shine = |paint: u8| light.shade(paint, 500.0) & 255;
         assert!(shine(red) > shine(dark_red) + 30 && shine(dark_red) > 30);
     }
 

@@ -34,11 +34,12 @@ pub struct Frame<'a> {
 
 impl Screen {
     pub fn new() -> Self {
+        let mut light = Light::new();
         Self {
             game: Game::new(),
             pace: Pace::new(),
-            stack: Stack::new(),
-            light: Light::new(),
+            stack: Stack::new(&mut light),
+            light,
             time: 0.0,
             overlay: String::new(),
             size: [0; 2],
