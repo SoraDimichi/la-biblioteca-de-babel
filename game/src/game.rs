@@ -114,8 +114,8 @@ impl Game {
         self.player.walk(forward, right * SIDE_STEP, seconds);
         let [_, _, eyes] = self.player.axes();
         let spot = tower::look(&self.mesh, self.player.eye(), eyes);
-        self.aim =
-            spot.map(|spot| book_at(self.player.floor + spot.floor, spot.wall, spot.u, spot.v));
+        self.aim = spot
+            .and_then(|spot| book_at(self.player.floor + spot.floor, spot.wall, spot.u, spot.v));
     }
 
     fn is_held(&self, key: &str) -> bool {
@@ -149,8 +149,8 @@ mod tests {
     fn at_a_book() -> Game {
         let mut game = Game::new();
         game.input("Lock", 1.0);
-        game.input("MouseX", -722.0);
-        game.input("MouseY", -80.0);
+        game.input("MouseX", -889.0);
+        game.input("MouseY", -20.0);
         game.step(16.0);
         game
     }
@@ -179,14 +179,14 @@ mod tests {
         let mut game = at_a_book();
         assert!(
             game.overlay()
-                .contains("Floor 0 · Wall 3 · Shelf 2 · Book ")
+                .contains("Floor 0 · Wall 3 · Shelf 3 · Book ")
         );
         assert!(!game.is_reading());
         game.input("Click", 1.0);
         assert!(game.is_reading());
         assert!(
             game.overlay()
-                .contains("<h1>Floor 0 · Wall 3 · Shelf 2 · Book ")
+                .contains("<h1>Floor 0 · Wall 3 · Shelf 3 · Book ")
         );
         tap(&mut game, "Space");
         assert!(!game.is_reading());

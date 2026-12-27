@@ -19,12 +19,14 @@ The game is quiet, very simple and beautiful. It is fast on every computer.
 | Part | Rule |
 |------|------|
 | Light | The only light is 0.3 m behind the eyes. Far things are black. The game shows no lamp and no hand. |
-| Books | A wall is a picture of 80 x 80 large pixels. A randomizer makes 35 books for every shelf: width, height, color, shade and label. Two books side by side never have the same color. |
-| Walkway | Six flat platforms around the shaft, 1.8 m wide. Every corner has stairs with 5 risers. One lap goes up one floor, which is 5 m. |
-| Railing | Wood and iron, 1.05 m high, around the shaft |
+| Books | They look like a bookshelf made of large pixels. A randomizer makes 35 books for every shelf: width, height, color, shade and label. Two books side by side never have the same color. |
+| Stairs | They climb all the time. There is no flat part. A step is 0.2 m high. Two stairs wind around the same shaft, one above the other, so they are steep: one lap goes up two floors. |
+| Shelves | All boards are horizontal. They are at the same heights around the whole tower, so no corner shows a break. A shelf is 1 m high. |
+| Stairs and shelves | Every wall has two bookcases side by side. In front of one bookcase the stairs climb exactly one shelf. The wall behind these steps is plain wood. The first shelf with books starts where the steps end. So the stairs never cover a book. |
+| Railing | Wood and iron, 1.05 m high, along the shaft |
 | Aimed book | Brighter than the others, with a thin pale frame |
 | Text on the screen | A dot in the middle, the address of the aimed book, and a hint until the mouse is locked |
-| Open book | Two pages on old paper, with page numbers. It covers the full screen. |
+| Open book | Two pages on old paper, with page numbers. It covers the full screen, and both pages fit into every window. |
 
 ## Architecture
 
@@ -50,27 +52,28 @@ The two sides meet in two files: `src/main.ts` (the page) and `game/src/page.rs`
 
 All pointers and sizes are plain numbers. No code generator and no extra package is necessary.
 
-Inside the game, `Game` (`game/src/game.rs`) knows nothing about the browser. Unit tests run it without a page.
+Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has the rules. `Screen` (`game/src/screen.rs`) compares the game with the last frame and gives a `Frame`: only the things that changed. Unit tests run both without a page.
 
 ## Rules that must stay
 
 1. **One address is one book.** Floor, wall, shelf and book give the seed of the text and of the look. The text of every page is the same as in the first version of the game. A test compares it with old pages.
 2. **The aimed book is the visible book.** The game sends a ray from the eyes through the same triangles that it draws. Platforms and stairs hide books. The thin railing does not. Books more than 12 m away are out of reach.
-3. **A step up is a step up.** The height of the feet follows the stairs. It never differs from a step by more than one riser.
-4. **Reading is rest.** While a book is open, the person does not walk and does not turn.
+3. **The feet stay on the steps.** The height of the eyes follows the stairs. The difference to the real step is about half a step or less.
+4. **An open book stops the walk.** While a book is open, the person does not walk and does not turn.
+5. **The stairs cover no book.** The stairs climb exactly one shelf in front of one bookcase, and there is only plain wood behind them.
 
 ## Speed
 
 - The game draws 21 floors: the current floor, 10 above and 10 below. More floors do not change the picture, because they are black.
-- A change of the floor repaints the pictures of one floor only.
-- When a normal frame takes more than 24 ms, the game draws fewer pixels. When fewer pixels do not help, it goes back to the full picture.
+- One lap repaints only the pictures of the two new floors.
+- The game measures the frames of every second. When a normal frame takes more than 24 ms, it draws fewer pixels. After some good seconds it tries more pixels again. When fewer pixels do not help, it goes back to the full picture.
 
 ## Tests
 
 | Command | What it checks |
 |---------|----------------|
-| `npm test` | All rules of the game, in Rust, without a browser |
-| `npm run test:e2e` | The page in a real browser: picture, keys, mouse, an open book, a lost graphics card |
+| `npm test` | The rules of the game and the content of a frame, in Rust, without a browser |
+| `npm run test:e2e` | The page in a real browser: picture, frame around the aimed book, window size, keys, mouse, an open book, a lost graphics card, error messages |
 
 ## Build and publish
 

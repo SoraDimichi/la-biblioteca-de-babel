@@ -1,10 +1,9 @@
 //! The pictures of all walls in sight. A floor keeps its place in the stack, so one floor up changes only one place.
 
-use std::ops::Range;
-
 use crate::shelf::{WALL_BYTES, WALLS, paint_floor};
-use crate::tower::FLOORS;
 
+/// Floors to draw: the current one, and the same number above and below.
+pub const FLOORS: i32 = 21;
 const FLOOR_BYTES: usize = WALLS * WALL_BYTES;
 
 pub struct Stack {
@@ -20,8 +19,9 @@ impl Stack {
         }
     }
 
-    /// Paints the floors that came into sight around `floor`. Gives the places that changed.
-    pub fn follow(&mut self, floor: i32) -> Range<usize> {
+    /// Paints the floors that came into sight around `floor`. Gives the number of the first new picture, and the pixels
+    /// from there to the last new picture.
+    pub fn follow(&mut self, floor: i32) -> Option<(usize, &[u8])> {
         let sight = floor - FLOORS / 2..=floor + FLOORS / 2;
         let new: Vec<_> = sight
             .filter(|floor| self.floors[place(*floor)] != Some(*floor))
@@ -31,15 +31,15 @@ impl Stack {
             self.floors[place] = Some(*floor);
             paint_floor(
                 *floor,
-                &mut self.pixels[place * FLOOR_BYTES..(place + 1) * FLOOR_BYTES],
+                &mut self.pixels[place * FLOOR_BYTES..][..FLOOR_BYTES],
             );
         }
-        let places = || new.iter().map(|floor| place(*floor));
-        places().min().unwrap_or(0)..places().max().map_or(0, |last| last + 1)
-    }
-
-    pub fn pixels(&self, places: Range<usize>) -> &[u8] {
-        &self.pixels[places.start * FLOOR_BYTES..places.end * FLOOR_BYTES]
+        let first = new.iter().map(|floor| place(*floor)).min()?;
+        let last = new.iter().map(|floor| place(*floor)).max()?;
+        Some((
+            first * WALLS,
+            &self.pixels[first * FLOOR_BYTES..(last + 1) * FLOOR_BYTES],
+        ))
     }
 }
 
@@ -53,22 +53,29 @@ mod tests {
 
     #[test]
     fn first_look_paints_every_place() {
-        assert_eq!(Stack::new().follow(0), 0..21);
+        let mut stack = Stack::new();
+        let (first, pixels) = stack.follow(0).unwrap();
+        assert_eq!((first, pixels.len()), (0, 21 * FLOOR_BYTES));
     }
 
     #[test]
     fn same_floor_paints_nothing() {
         let mut stack = Stack::new();
         stack.follow(5);
-        assert!(stack.follow(5).is_empty());
+        assert!(stack.follow(5).is_none());
     }
 
     #[test]
-    fn one_floor_up_or_down_paints_one_place() {
+    fn one_floor_up_or_down_paints_that_floor_only() {
         let mut stack = Stack::new();
         stack.follow(0);
-        assert_eq!(stack.follow(1), place(11)..place(11) + 1);
-        assert_eq!(stack.follow(0), place(-10)..place(-10) + 1);
+        for (floor, new) in [(1, 11), (0, -10), (-1, -11)] {
+            let mut expected = vec![0; FLOOR_BYTES];
+            paint_floor(new, &mut expected);
+            let (first, pixels) = stack.follow(floor).unwrap();
+            assert_eq!(first, place(new) * WALLS);
+            assert!(pixels == expected, "floor {new}");
+        }
     }
 
     #[test]
@@ -81,7 +88,7 @@ mod tests {
             let mut expected = vec![0; FLOOR_BYTES];
             paint_floor(floor, &mut expected);
             assert!(
-                stack.pixels(place(floor)..place(floor) + 1) == expected,
+                stack.pixels[place(floor) * FLOOR_BYTES..][..FLOOR_BYTES] == expected,
                 "floor {floor}"
             );
         }

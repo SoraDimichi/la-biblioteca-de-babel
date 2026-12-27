@@ -6,19 +6,22 @@
 The logic of the game is now Rust. The page only shows the picture and sends keys and mouse.
 
 ### Completed
-- **New look:** light from behind the eyes, books from a randomizer, flat platforms, stairs in the corners, railing
+- **New look:** light from behind the eyes, books from a randomizer, steep stairs without a flat part, railing
+- **Shelves:** all boards line up around the tower, and the stairs never cover a book
 - **Rust:** walking, aiming, books, text, shape of the tower, shaders and page texts are in `game/`
-- **WebGL 2** instead of Canvas2D, with a smaller picture on slow computers
+- **WebGL 2** instead of Canvas2D. A slow computer gets a smaller picture, and a larger one again when it has time
 - **GitHub Actions** compiles the WebAssembly and publishes it with the game
 
 ### Fixed
 - The left arrow key turns left, and the right arrow key turns right
 - No key stays down after the window loses focus
+- Both pages of an open book fit into a narrow window
+- The page shows a message when the game cannot open or stops
 
 ### Verification
-- `npm test` — PASS (58 tests)
-- `npm run build` — PASS (WebAssembly 34 KB, page 3 KB, both compressed)
-- `npm run test:e2e` — PASS (5 tests)
+- `npm test` — PASS (68 tests)
+- `npm run build` — PASS (WebAssembly 35 KB, page 3 KB, both compressed)
+- `npm run test:e2e` — PASS (11 tests)
 - 5,000 random pages are the same as in v2
 
 ## v2: First-Person Mode 7 Spiral Staircase

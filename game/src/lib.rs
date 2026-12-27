@@ -6,6 +6,7 @@ mod pace;
 mod page;
 mod player;
 mod random;
+mod screen;
 mod shelf;
 mod stack;
 mod text;

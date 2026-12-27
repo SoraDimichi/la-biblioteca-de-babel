@@ -1,9 +1,9 @@
 //! What the graphics card gets: two shaders, and the numbers that change with every frame.
 
 use crate::player::Player;
-use crate::shelf::{Aim, SIDE, WALLS};
-use crate::stack::place;
-use crate::tower::{FLOOR_HEIGHT, FLOORS, FRONT, RAIL, STEP, UNDERSIDE};
+use crate::shelf::{Aim, HIGH, WALLS, WIDE};
+use crate::stack::{FLOORS, place};
+use crate::tower::{FLOOR_HEIGHT, FRONT, RAIL, STEP, UNDERSIDE};
 
 /// From the bottom to the top of the picture, in degrees.
 const FIELD_OF_VIEW: f64 = 58.0;
@@ -52,7 +52,7 @@ pub fn shaders() -> [String; 2] {
         "#version 300 es
 precision highp float;
 precision highp int;
-const float SIDE = {SIDE}.;
+const vec2 PICTURE = vec2({WIDE}, {HIGH});
 const int FLOORS = {FLOORS}, WALLS = {WALLS}, STEP = {STEP}, UNDERSIDE = {UNDERSIDE}, FRONT = {FRONT}, RAIL = {RAIL};
 layout(std140) uniform View {{
   vec3 eye;

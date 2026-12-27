@@ -1,31 +1,32 @@
-//! The shape of the tower: six platforms around a shaft, with stairs in the corners. One lap goes up one floor.
+//! The shape of the tower: stairs climb along six walls around a shaft, without a flat part.
+//!
+//! Every wall has bookcases side by side. In front of one bookcase the stairs climb exactly one shelf. So the boards of
+//! all bookcases are at the same heights around the tower, and the stairs never cover a book.
 
 use std::f64::consts::{FRAC_PI_3, FRAC_PI_6, TAU};
 
-pub const FLOOR_HEIGHT: f64 = 5.0;
-/// Floors to draw: the current one, and the same number above and below.
-pub const FLOORS: i32 = 21;
+use crate::shelf::{CASES, ROWS, WALLS};
 
-const SQRT_3: f64 = 1.732_050_807_568_877_2;
-/// From the middle to a corner, to a wall, to the edge of the shaft, and to a corner of the shaft.
-const RADIUS: f64 = 5.0;
-const WALL: f64 = RADIUS * SQRT_3 / 2.0;
-const SHAFT: f64 = WALL - WALKWAY;
-const RIM: f64 = SHAFT * 2.0 / SQRT_3;
+/// A shelf is 1 high. A floor is five shelves with books, and one with plain wood behind the stairs.
+pub const FLOOR_HEIGHT: f64 = ROWS as f64;
+/// Two stairs wind around the same shaft, one above the other. That makes them steep: a lap goes up two floors.
+pub const LAP_FLOORS: usize = WALLS * CASES / ROWS;
+pub const LAP_HEIGHT: f64 = (WALLS * CASES) as f64;
 
-const WALKWAY: f64 = 1.8;
+/// Steps in front of one bookcase.
+const STEPS: usize = 5;
+const LAP_STEPS: usize = WALLS * CASES * STEPS;
+const RISE: f64 = LAP_HEIGHT / LAP_STEPS as f64;
+
+/// From the middle of the tower to a wall, and to the edge of the shaft.
+const WALL: f64 = 4.330_127_018_922_193;
+const SHAFT: f64 = WALL - 1.8;
 const SLAB: f64 = 0.06;
-/// Stairs turn around a corner of the shaft in 4 steps. Their two ends take this share of the walls beside them.
-const STEPS: usize = 4;
-const STAIRS: f64 = WALKWAY / SQRT_3 / RADIUS;
-const RISE: f64 = FLOOR_HEIGHT / 6.0 / (STEPS + 1) as f64;
-
 const RAIL_HEIGHT: f64 = 1.05;
-const BARS: usize = 9;
 
-/// Eyes read no books that are further away. All of these books are at most 3 floors up or down.
+/// Eyes read no books that are further away. All of these books are at most 4 floors up or down.
 const SIGHT: f64 = 12.0;
-const SIGHT_FLOORS: i32 = 3;
+const SIGHT_FLOORS: i32 = 4;
 
 /// Surfaces below 6 are walls with books.
 pub const STEP: usize = 6;
@@ -59,169 +60,159 @@ struct Hit {
     spot: [f64; 2],
 }
 
-/// The triangles of one floor.
+/// The stairs of one lap, and the walls from these stairs up to the next ones.
 pub fn mesh() -> Vec<Vertex> {
-    (0..6)
-        .flat_map(|wall| [platform(wall), stairs(wall), railing(wall)].concat())
+    let cases = (0..WALLS * CASES).flat_map(bookcase);
+    let stairs = (0..LAP_STEPS).flat_map(step);
+    cases
+        .chain(stairs)
+        .chain((0..WALLS).flat_map(railing))
         .collect()
 }
 
-fn platform(wall: usize) -> Vec<Vertex> {
-    let z = wall as f64 / 6.0 * FLOOR_HEIGHT;
-    let [near_left, near_right] = [0.0, 1.0].map(|u| along(RIM, wall, u));
-    let [far_left, far_right] = [STAIRS, 1.0 - STAIRS].map(|u| along(RADIUS, wall, u));
-    let books = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-    let top = [
-        (near_left, 0.0),
-        (near_right, RIM),
-        (far_right, RIM),
-        (far_left, 0.0),
+fn bookcase(n: usize) -> [Vertex; 6] {
+    let [left, right] = [n, n + 1].map(|n| n as f64 / (WALLS * CASES) as f64);
+    let [from, to] = [n % CASES, n % CASES + 1].map(|n| n as f64 / CASES as f64);
+    let [low, high] = [n as f64, n as f64 + FLOOR_HEIGHT];
+    let corners = [
+        (left, low, from, 0.0),
+        (right, low, to, 0.0),
+        (right, high, to, 1.0),
+        (left, high, from, 1.0),
+    ];
+    quad(corners.map(|(turn, z, u, v)| vertex(n / CASES, ring(WALL, turn, z), [u, v])))
+}
+
+fn step(n: usize) -> Vec<Vertex> {
+    let [start, end] = [n, n + 1].map(|n| n as f64 / LAP_STEPS as f64);
+    let top = (n + 1) as f64 * RISE;
+    let bottom = top - RISE - SLAB;
+    let depth = |side| distance(ring(side, start, top), ring(side, end, top));
+    let tread = [
+        (SHAFT, start, 0.0),
+        (WALL, start, 0.0),
+        (WALL, end, depth(WALL)),
+        (SHAFT, end, depth(SHAFT)),
     ];
     [
-        quad(
-            books.map(|[u, v]| vertex(wall, along(RADIUS, wall, u), z + v * FLOOR_HEIGHT, [u, v])),
-        ),
-        quad(top.map(|(place, depth)| vertex(STEP, place, z, [0.0, depth]))),
-        flat(
+        quad(tread.map(|(side, turn, depth)| vertex(STEP, ring(side, turn, top), [0.0, depth]))),
+        plain(
             UNDERSIDE,
-            [near_left, near_right, far_right, far_left],
-            z - SLAB,
+            tread.map(|(side, turn, _)| ring(side, turn, bottom)),
         ),
-        upright(FRONT, near_left, near_right, z - SLAB, z),
+        upright(
+            FRONT,
+            ring(SHAFT, start, top - RISE),
+            ring(WALL, start, top - RISE),
+            RISE,
+        ),
+        upright(
+            UNDERSIDE,
+            ring(SHAFT, start, bottom - RISE),
+            ring(WALL, start, bottom - RISE),
+            RISE,
+        ),
+        upright(
+            FRONT,
+            ring(SHAFT, start, bottom),
+            ring(SHAFT, end, bottom),
+            top - bottom,
+        ),
     ]
     .concat()
 }
 
-/// From the platform of a wall up to the next one.
-fn stairs(wall: usize) -> Vec<Vertex> {
-    let z = wall as f64 / 6.0 * FLOOR_HEIGHT;
-    let center = along(RIM, wall, 1.0);
-    let step = |n: usize| {
-        let [start, end] = [n, n + 1].map(|n| stair_line(wall, n.min(STEPS)));
-        let top = z + (n + 1) as f64 * RISE;
-        let mut parts = upright(FRONT, center, start, top - RISE, top).to_vec();
-        if n > 0 {
-            let slab = if n == STEPS { 0.0 } else { SLAB };
-            parts.extend(upright(
-                UNDERSIDE,
-                center,
-                start,
-                top - RISE * 2.0 - SLAB,
-                top - RISE - slab,
-            ));
-        }
-        if n < STEPS {
-            let depth =
-                (end[0] - center[0]).hypot(end[1] - center[1]) * (FRAC_PI_3 / STEPS as f64).sin();
-            parts.extend(
-                [(center, 0.0), (start, 0.0), (end, depth)]
-                    .map(|(at, depth)| vertex(STEP, at, top, [0.0, depth])),
-            );
-            parts.extend(
-                [center, start, end].map(|at| vertex(UNDERSIDE, at, top - RISE - SLAB, [0.0; 2])),
-            );
-        }
-        parts
+/// The part of the railing in front of one wall, with a post at its end.
+fn railing(wall: usize) -> Vec<Vertex> {
+    let side = SHAFT + 0.06;
+    let corner = |corner: usize| {
+        let turn = corner as f64 / WALLS as f64;
+        ring(side, turn, turn * LAP_HEIGHT + RISE / 2.0 + RAIL_HEIGHT)
     };
-    (0..=STEPS).flat_map(step).collect()
+    let [left, right] = [corner(wall), corner(wall + 1)];
+    let steps = CASES * STEPS;
+    let bars = (0..steps).flat_map(|n| {
+        let step = wall * steps + n;
+        let place = ring(
+            side,
+            (step as f64 + 0.5) / LAP_STEPS as f64,
+            (step + 1) as f64 * RISE - 0.02,
+        );
+        let share = distance([left[0], left[1], 0.0], [place[0], place[1], 0.0])
+            / distance([left[0], left[1], 0.0], [right[0], right[1], 0.0]);
+        post(
+            BAR,
+            place,
+            0.013,
+            left[2] + (right[2] - left[2]) * share - 0.03,
+        )
+    });
+    let rail = beam(RAIL, up(left, -0.06), up(right, -0.06), 0.045, 0.06);
+    let end = post(
+        RAIL,
+        up(right, -RAIL_HEIGHT - RISE * 2.0),
+        0.065,
+        right[2] + 0.08,
+    );
+    rail.into_iter().chain(bars).chain(end).collect()
 }
 
-/// Where the front edge of a step meets the wall.
-fn stair_line(wall: usize, step: usize) -> [f64; 2] {
-    let turn = step as f64 / STEPS as f64 * FRAC_PI_3;
-    if turn < FRAC_PI_6 + 1e-6 {
-        return along(RADIUS, wall, 1.0 - STAIRS + WALKWAY * turn.tan() / RADIUS);
-    }
-    along(
-        RADIUS,
-        wall + 1,
-        STAIRS - WALKWAY * (FRAC_PI_3 - turn).tan() / RADIUS,
+/// A square post from a place up to `top`.
+fn post(surface: usize, [x, y, low]: [f64; 3], half: f64, top: f64) -> Vec<Vertex> {
+    let [dx, dy] = [y, -x].map(|part| part / x.hypot(y) * half);
+    beam(
+        surface,
+        [x - dx, y - dy, low],
+        [x + dx, y + dy, low],
+        half,
+        top - low,
     )
 }
 
-fn railing(wall: usize) -> Vec<Vertex> {
-    let z = wall as f64 / 6.0 * FLOOR_HEIGHT;
-    let line = RIM + 0.12 / SQRT_3;
-    let [left, right] = [0.0, 1.0].map(|u| along(line, wall, u));
-    let post = |surface, [x, y]: [f64; 2], half: f64, low, high| {
-        let [dx, dy] = [y, -x].map(|part| part / x.hypot(y) * half);
-        beam(surface, [x - dx, y - dy], [x + dx, y + dy], half, low, high)
-    };
-    let bars = (1..=BARS).flat_map(|n| {
-        let place = along(line, wall, n as f64 / (BARS + 1) as f64);
-        post(BAR, place, 0.013, z, z + RAIL_HEIGHT - 0.05)
-    });
-    let rail = beam(
-        RAIL,
-        left,
-        right,
-        0.045,
-        z + RAIL_HEIGHT - 0.06,
-        z + RAIL_HEIGHT,
-    );
-    let corner = post(
-        RAIL,
-        right,
-        0.065,
-        z - SLAB,
-        z + FLOOR_HEIGHT / 6.0 + RAIL_HEIGHT + 0.05,
-    );
-    rail.into_iter().chain(bars).chain(corner).collect()
-}
-
-fn beam(
-    surface: usize,
-    from: [f64; 2],
-    to: [f64; 2],
-    half: f64,
-    low: f64,
-    high: f64,
-) -> Vec<Vertex> {
-    let length = (to[0] - from[0]).hypot(to[1] - from[1]);
-    let side = [
-        (from[1] - to[1]) / length * half,
-        (to[0] - from[0]) / length * half,
-    ];
-    let [a, b, c, d] = [(from, 1.0), (to, 1.0), (to, -1.0), (from, -1.0)]
-        .map(|(at, sign): ([f64; 2], f64)| [at[0] + side[0] * sign, at[1] + side[1] * sign]);
-    let sides =
-        [(a, b), (b, c), (c, d), (d, a)].map(|(from, to)| upright(surface, from, to, low, high));
-    let ends = [low, high].map(|z| flat(surface, [a, b, c, d], z));
+/// A beam between two points: `half` to both sides of the line, and up from it by `tall`.
+fn beam(surface: usize, from: [f64; 3], to: [f64; 3], half: f64, tall: f64) -> Vec<Vertex> {
+    let [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+    let [dx, dy] = [dx, dy].map(|part| part / dx.hypot(dy) * half);
+    let base = [(from, 1.0), (to, 1.0), (to, -1.0), (from, -1.0)]
+        .map(|([x, y, z], sign): ([f64; 3], f64)| [x - dy * sign, y + dx * sign, z]);
+    let sides = [0, 1, 2, 3].map(|n| upright(surface, base[n], base[(n + 1) % 4], tall));
+    let ends = [0.0, tall].map(|by| plain(surface, base.map(|corner| up(corner, by))));
     [sides.concat(), ends.concat()].concat()
 }
 
-fn upright(surface: usize, from: [f64; 2], to: [f64; 2], low: f64, high: f64) -> [Vertex; 6] {
-    quad(
-        [(from, low), (to, low), (to, high), (from, high)]
-            .map(|(at, z)| vertex(surface, at, z, [0.0; 2])),
-    )
+fn upright(surface: usize, from: [f64; 3], to: [f64; 3], tall: f64) -> [Vertex; 6] {
+    plain(surface, [from, to, up(to, tall), up(from, tall)])
 }
 
-fn flat(surface: usize, corners: [[f64; 2]; 4], z: f64) -> [Vertex; 6] {
-    quad(corners.map(|at| vertex(surface, at, z, [0.0; 2])))
+fn plain(surface: usize, corners: [[f64; 3]; 4]) -> [Vertex; 6] {
+    quad(corners.map(|corner| vertex(surface, corner, [0.0; 2])))
 }
 
 fn quad([a, b, c, d]: [Vertex; 4]) -> [Vertex; 6] {
     [a, b, c, a, c, d]
 }
 
-fn vertex(surface: usize, [x, y]: [f64; 2], z: f64, spot: [f64; 2]) -> Vertex {
+fn vertex(surface: usize, place: [f64; 3], spot: [f64; 2]) -> Vertex {
     Vertex {
-        place: [x, y, z].map(|part| part as f32),
+        place: place.map(|part| part as f32),
         spot: spot.map(|part| part as f32),
         surface: surface as f32,
     }
 }
 
-/// A point on side `wall` of a hexagon: `u` goes from its left corner to its right corner.
-fn along(radius: f64, wall: usize, u: f64) -> [f64; 2] {
-    let [left, right] =
-        [wall % 6, (wall + 1) % 6].map(|corner| (corner as f64 * FRAC_PI_3).sin_cos());
-    [
-        left.1 * (1.0 - u) + right.1 * u,
-        left.0 * (1.0 - u) + right.0 * u,
-    ]
-    .map(|part| part * radius)
+fn up([x, y, z]: [f64; 3], by: f64) -> [f64; 3] {
+    [x, y, z + by]
+}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    dot(minus(a, b), minus(a, b)).sqrt()
+}
+
+/// A point of a hexagon. `side` is the distance from the middle to its sides, and `turn` is a share of a lap.
+fn ring(side: f64, turn: f64, z: f64) -> [f64; 3] {
+    let (sin, cos) = (turn * TAU).sin_cos();
+    let reach = side / ((turn * TAU).rem_euclid(FRAC_PI_3) - FRAC_PI_6).cos();
+    [cos * reach, sin * reach, z]
 }
 
 /// The direction from the middle to a wall.
@@ -230,18 +221,12 @@ fn outward(wall: usize) -> [f64; 2] {
     [cos, sin]
 }
 
-/// How high the walkway is, in floors: 0 on the platform of wall 0, 1/6 on the next one. Stairs count as a slope.
+/// The height of the stairs at a place. Steps count as a slope.
 pub fn climb([x, y]: [f64; 2]) -> f64 {
-    let wall = ((y.atan2(x).rem_euclid(TAU) / FRAC_PI_3) as usize).min(5);
-    let [ox, oy] = outward(wall);
-    let from_shaft = (x * ox + y * oy - SHAFT).max(1e-6);
-    let right = y * ox - x * oy;
-    let past_platform = (right.abs() - RIM / 2.0).max(0.0);
-    let stairs = past_platform.atan2(from_shaft) / FRAC_PI_3;
-    (wall as f64 + stairs.min(0.5).copysign(right)) / 6.0
+    y.atan2(x).rem_euclid(TAU) / TAU * LAP_HEIGHT + RISE / 2.0
 }
 
-/// The nearest place on the walkway, away from the walls and from the railing.
+/// The nearest place on the stairs, away from the walls and from the railing.
 pub fn keep_inside(place: [f64; 2]) -> [f64; 2] {
     let walls = [0, 1, 2, 3, 4, 5].map(outward);
     let out = |[x, y]: [f64; 2], [ox, oy]: [f64; 2]| x * ox + y * oy;
@@ -260,7 +245,7 @@ pub fn keep_inside(place: [f64; 2]) -> [f64; 2] {
     )
 }
 
-/// The point on a wall that the eyes point at. Platforms and stairs hide books, the thin railing does not.
+/// The point on a wall that the eyes point at. Steps hide books, the thin railing does not.
 pub fn look(mesh: &[Vertex], eye: [f64; 3], forward: [f64; 3]) -> Option<Spot> {
     let hit =
         first_hit(mesh, eye, forward).filter(|hit| hit.surface < STEP && hit.distance < SIGHT)?;
@@ -288,7 +273,7 @@ fn first_hit(mesh: &[Vertex], eye: [f64; 3], forward: [f64; 3]) -> Option<Hit> {
 /// Where a ray meets a triangle (Möller and Trumbore).
 fn hit(corners: &[Vertex; 3], floor: i32, eye: [f64; 3], forward: [f64; 3]) -> Option<Hit> {
     let [a, b, c] = corners.map(|corner| corner.place.map(f64::from));
-    let start = [eye[0], eye[1], eye[2] - f64::from(floor) * FLOOR_HEIGHT];
+    let start = up(eye, -f64::from(floor) * FLOOR_HEIGHT);
     let (ab, ac, from_a) = (minus(b, a), minus(c, a), minus(start, a));
     let across = cross(forward, ac);
     let size = dot(ab, across);
@@ -330,63 +315,100 @@ mod tests {
     use super::*;
     use crate::random::SeededRandom;
 
-    fn around(angle: f64, radius: f64) -> [f64; 2] {
-        let (sin, cos) = angle.sin_cos();
+    /// A place on the stairs. `turn` is a share of a lap.
+    fn around(turn: f64, radius: f64) -> [f64; 2] {
+        let (sin, cos) = (turn * TAU).sin_cos();
         [cos * radius, sin * radius]
     }
 
-    /// A view from the walkway in front of a wall. `out` and `right` are parts of the direction, `up` too.
-    fn look_from(
-        wall: usize,
-        distance: f64,
-        height: f64,
-        [out, right, up]: [f64; 3],
-    ) -> Option<Spot> {
-        let [x, y] = outward(wall);
-        let length = (out * out + right * right + up * up).sqrt();
-        let forward = [
-            (x * out - y * right) / length,
-            (y * out + x * right) / length,
-            up / length,
-        ];
-        let base = wall as f64 / 6.0 * FLOOR_HEIGHT;
-        look(
-            &mesh(),
-            [x * distance, y * distance, base + height],
-            forward,
-        )
+    /// The middle of a step: its place, and the direction from there to the wall.
+    fn middle_of_step(n: usize) -> ([f64; 2], [f64; 2]) {
+        let turn = (n as f64 + 0.5) / LAP_STEPS as f64;
+        (around(turn, 3.4), around(turn, 1.0))
     }
 
     #[test]
-    fn one_lap_climbs_one_floor() {
-        let lap: Vec<_> = (0..3600)
-            .map(|n| climb(around(f64::from(n) / 3600.0 * TAU, 3.4)))
+    fn stairs_climb_all_the_time() {
+        let heights: Vec<_> = (0..720)
+            .map(|n| climb(around((f64::from(n) + 0.5) / 720.0, 3.4)))
             .collect();
-        assert!(lap.is_sorted());
-        assert!((lap[3599] - lap[0] - 1.0).abs() < 0.01);
+        let rise = LAP_HEIGHT / 720.0;
+        assert!(
+            heights
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0] - rise).abs() < 1e-6)
+        );
     }
 
     #[test]
     fn feet_are_on_the_steps() {
         let mesh = mesh();
-        for (angle, ring) in
-            (0..120).flat_map(|n| [2.8, 3.2, 3.6, 4.4].map(|ring| (f64::from(n) * 3.0 + 0.5, ring)))
+        for (n, radius) in
+            (0..LAP_STEPS * 2).flat_map(|n| [2.8, 3.4, 4.4].map(|radius| (n, radius)))
         {
-            let place = keep_inside(around(angle.to_radians(), ring));
-            let feet = climb(place) * FLOOR_HEIGHT;
+            let place = keep_inside(around((n as f64 + 0.5) / (LAP_STEPS * 2) as f64, radius));
+            let feet = climb(place);
             let below =
                 first_hit(&mesh, [place[0], place[1], feet + 1.0], [0.0, 0.0, -1.0]).unwrap();
             assert_eq!(below.surface, STEP);
             assert!(
-                (below.distance - 1.0).abs() < 0.17,
-                "{angle} degrees, {}",
+                (below.distance - 1.0).abs() < RISE * 0.6,
+                "{n}, {}",
                 below.distance
             );
         }
     }
 
     #[test]
-    fn nobody_leaves_the_walkway() {
+    fn boards_of_all_walls_are_at_the_same_heights() {
+        let mesh = mesh();
+        let walls: Vec<_> = mesh
+            .iter()
+            .filter(|corner| corner.surface < STEP as f32)
+            .collect();
+        assert_eq!(walls.len(), WALLS * CASES * 6);
+        assert!(walls.iter().all(|corner| corner.place[2].fract() == 0.0));
+    }
+
+    #[test]
+    fn stairs_cover_no_books_and_the_first_shelf_starts_where_the_steps_end() {
+        let mesh = mesh();
+        for n in 0..LAP_STEPS {
+            let ([x, y], [ox, oy]) = middle_of_step(n);
+            let shelf_beside = |height: f64| {
+                let spot = look(&mesh, [x, y, height], [ox, oy, 0.0]).unwrap();
+                (spot.floor, (spot.v * FLOOR_HEIGHT) as usize)
+            };
+            let top = (n + 1) as f64 * RISE;
+            let is_last = n % STEPS == STEPS - 1;
+            // shelf 0 here is the plain wood, shelf 1 is the lowest one with books
+            assert_eq!(
+                shelf_beside(top + 0.01),
+                (0, usize::from(is_last)),
+                "above step {n}"
+            );
+            assert_eq!(
+                shelf_beside(top + 1.01),
+                (0, 1 + usize::from(is_last)),
+                "one shelf above step {n}"
+            );
+        }
+    }
+
+    #[test]
+    fn five_shelves_are_between_two_turns_of_the_stairs() {
+        let mesh = mesh();
+        for n in 0..LAP_STEPS {
+            let ([x, y], _) = middle_of_step(n);
+            let above =
+                first_hit(&mesh, [x, y, (n + 1) as f64 * RISE + 0.5], [0.0, 0.0, 1.0]).unwrap();
+            assert_eq!((above.surface, above.floor), (UNDERSIDE, 1));
+            assert!(above.distance > 5.0, "{n}, {}", above.distance);
+        }
+    }
+
+    #[test]
+    fn nobody_leaves_the_stairs() {
         let mut random = SeededRandom::new(1);
         let places = (0..10_000).map(|_| [(); 2].map(|_| random.share() * 20.0 - 10.0));
         for [x, y] in places.chain([[0.0, 0.0]]).map(keep_inside) {
@@ -399,42 +421,39 @@ mod tests {
     }
 
     #[test]
-    fn eyes_meet_the_books_in_front() {
-        for wall in 0..6 {
-            let spot = look_from(wall, 3.4, 2.0, [1.0, 0.0, 0.0]).unwrap();
-            assert_eq!((spot.floor, spot.wall), (0, wall));
-            assert!(
-                (spot.u - 0.5).abs() < 1e-6 && (spot.v - 0.4).abs() < 1e-6,
-                "{spot:?}"
-            );
-        }
-    }
-
-    #[test]
     fn eyes_turn_right_and_see_further_right() {
-        let spot = look_from(4, 3.4, 2.0, [1.0, 0.5, 0.2]).unwrap();
-        assert!(spot.u > 0.55 && spot.v > 0.41, "{spot:?}");
+        let mesh = mesh();
+        let ([x, y], [ox, oy]) = middle_of_step(22);
+        let look_right = |right: f64| {
+            let length = (1.0 + right * right).sqrt();
+            let forward = [(ox - oy * right) / length, (oy + ox * right) / length, 0.0];
+            look(&mesh, [x, y, 23.0 * RISE + 2.0], forward).unwrap()
+        };
+        assert_eq!((look_right(0.0).floor, look_right(0.0).wall), (0, 2));
+        assert!(look_right(0.3).u > look_right(0.0).u + 0.02);
     }
 
     #[test]
-    fn eyes_see_the_books_across_the_shaft() {
-        let spot = look_from(0, 3.4, 2.0, [-1.0, 0.0, 0.0]).unwrap();
-        assert_eq!((spot.floor, spot.wall), (-1, 3));
-        assert!((spot.v - 0.9).abs() < 1e-6);
-    }
-
-    #[test]
-    fn platforms_hide_the_books_behind_them() {
-        assert!(look_from(1, 3.4, 2.0, [0.3, 0.0, -0.8]).is_none());
-        assert!(look_from(1, 3.4, 2.0, [0.3, 0.0, 0.8]).is_some());
+    fn steps_hide_the_books_behind_them() {
+        let mesh = mesh();
+        let ([x, y], [ox, oy]) = middle_of_step(7);
+        let look_up = |up: f64| look(&mesh, [x, y, 8.0 * RISE + 2.0], [ox * 0.3, oy * 0.3, up]);
+        assert!(look_up(-0.9).is_none());
+        assert!(look_up(0.9).is_some());
     }
 
     #[test]
     fn far_books_are_out_of_reach() {
-        assert_eq!(
-            look_from(0, 2.87, 3.0, [-0.65, 0.0, -0.76]).map(|spot| spot.floor),
-            Some(-2)
-        );
-        assert!(look_from(0, 2.87, 3.0, [-0.59, 0.0, -0.807]).is_none());
+        let mesh = mesh();
+        let [ox, oy] = outward(0);
+        let across = |inward: f64, down: f64| {
+            look(
+                &mesh,
+                [ox * 2.87, oy * 2.87, 3.0],
+                [-ox * inward, -oy * inward, -down],
+            )
+        };
+        assert_eq!(across(1.0, 0.0).map(|spot| spot.wall), Some(3));
+        assert!(across(0.55, 0.835).is_none());
     }
 }

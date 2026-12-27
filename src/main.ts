@@ -15,6 +15,9 @@ type Game = {
 const canvas = document.createElement("canvas");
 const overlay = document.createElement("main");
 document.body.append(canvas, overlay);
+window.addEventListener("error", (event) => {
+  overlay.textContent = `The library is closed. ${event.message}`;
+});
 
 /** Everything that the game can ask the page to do. */
 function createPage(gl: WebGL2RenderingContext, bytes: (at: number, size: number) => Uint8Array) {
@@ -46,18 +49,18 @@ function createPage(gl: WebGL2RenderingContext, bytes: (at: number, size: number
       [0, 1].map((part) => gl.vertexAttribPointer(part, 3, gl.FLOAT, false, 24, part * 12));
       [0, 1].map((part) => gl.enableVertexAttribArray(part));
     },
-    pictures(side: number, count: number) {
+    pictures(width: number, height: number, count: number) {
       gl.bindTexture(stack, gl.createTexture());
-      gl.texStorage3D(stack, Math.floor(Math.log2(side)) + 1, gl.SRGB8_ALPHA8, side, side, count);
+      gl.texStorage3D(stack, Math.floor(Math.log2(Math.max(width, height))) + 1, gl.SRGB8_ALPHA8, width, height, count);
       gl.texParameteri(stack, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(stack, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texParameteri(stack, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       const sharp = gl.getExtension("EXT_texture_filter_anisotropic");
       if (sharp) gl.texParameterf(stack, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 8);
     },
-    paint(side: number, first: number, count: number, at: number) {
-      const pixels = bytes(at, side * side * count * 4);
-      gl.texSubImage3D(stack, 0, 0, 0, first, side, side, count, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    paint(width: number, height: number, first: number, count: number, at: number) {
+      const pixels = bytes(at, width * height * count * 4);
+      gl.texSubImage3D(stack, 0, 0, 0, first, width, height, count, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
       gl.generateMipmap(stack);
     },
     resize(width: number, height: number) {
@@ -117,9 +120,4 @@ async function open() {
   requestAnimationFrame(draw);
 }
 
-try {
-  await open();
-} catch (error) {
-  overlay.textContent = `The library cannot open. ${error}`;
-  throw error;
-}
+await open();

@@ -22,12 +22,12 @@ void main() {
     : surface == RAIL ? vec3(.23, .125, .065)
     : vec3(.10, .085, .075);
 
-  vec2 pixel = spot * SIDE, across = dFdx(pixel), down = dFdy(pixel), size = abs(across) + abs(down);
+  vec2 pixel = spot * PICTURE, across = dFdx(pixel), down = dFdy(pixel), size = abs(across) + abs(down);
   float aim = 0., rim = 0.;
   if (surface < STEP) {
     // books are square pixels with smooth edges
     vec2 seam = floor(pixel + .5), at = seam + clamp((pixel - seam) / min(size, 1.), -.5, .5);
-    paint = textureGrad(pictures, vec3(at / SIDE, picture), across / SIDE, down / SIDE).rgb;
+    paint = textureGrad(pictures, vec3(at / PICTURE, picture), across / PICTURE, down / PICTURE).rgb;
     if (picture == aimed) {
       vec2 past = max(edges.xy - pixel, pixel - edges.zw) / size;
       float edge = max(past.x, past.y), outside = smoothstep(-.5, .5, edge);

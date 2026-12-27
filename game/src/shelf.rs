@@ -4,14 +4,20 @@ use crate::address::Address;
 use crate::random::SeededRandom;
 
 pub const WALLS: usize = 6;
-const SHELVES: usize = 5;
+/// Bookcases side by side on one wall.
+pub const CASES: usize = 2;
+pub const SHELVES: usize = 5;
 const BOOKS: usize = 35;
 
-/// One wall is a square picture, 80 pixels wide. A shelf takes 16 rows of it, and its books stand on row 3.
-pub const SIDE: usize = 80;
-const TALL: usize = SIDE / SHELVES;
+/// The picture of one wall. A shelf takes 16 pixel rows, and its books stand on row 3. Below the shelves is one more
+/// shelf height of plain wood, because the stairs are in front of it.
+pub const WIDE: usize = 80;
+pub const HIGH: usize = ROWS * TALL;
+pub const ROWS: usize = SHELVES + 1;
+const TALL: usize = 16;
 const FOOT: usize = 3;
-pub const WALL_BYTES: usize = SIDE * SIDE * 4;
+const CASE: usize = WIDE / CASES;
+pub const WALL_BYTES: usize = WIDE * HIGH * 4;
 
 type Color = [u8; 3];
 const COVERS: [Color; 6] = [
@@ -59,18 +65,11 @@ pub struct Aim {
 }
 
 fn random_shelf(random: &mut SeededRandom) -> Vec<Spine> {
-    let width = (SIDE - 2) as f64 / BOOKS as f64;
-    let mut edge = |book: usize| {
-        let shift = if book.is_multiple_of(BOOKS) {
-            0.0
-        } else {
-            (random.share() - 0.5) * 0.5
-        };
-        1 + ((book as f64 + shift) * width).round() as usize
-    };
-    let edges: Vec<_> = (0..=BOOKS).map(&mut edge).collect();
+    let edges: Vec<_> = (0..CASES)
+        .flat_map(|case| random_edges(random, case))
+        .collect();
     let mut last = None;
-    let mut spine = |edges: &[usize]| {
+    let mut spine = |[from, to]: [usize; 2]| {
         let covers: Vec<_> = COVERS
             .into_iter()
             .filter(|cover| Some(*cover) != last)
@@ -93,54 +92,99 @@ fn random_shelf(random: &mut SeededRandom) -> Vec<Spine> {
             }
         });
         Spine {
-            from: edges[0],
-            to: edges[1],
+            from,
+            to,
             height,
             color,
             shade,
             label,
         }
     };
-    edges.windows(2).map(&mut spine).collect()
+    edges.into_iter().map(&mut spine).collect()
+}
+
+/// Left and right edges of the books in one bookcase. The books fill it from post to post.
+fn random_edges(random: &mut SeededRandom, case: usize) -> Vec<[usize; 2]> {
+    let books = BOOKS * (case + 1) / CASES - BOOKS * case / CASES;
+    let width = (CASE - 2) as f64 / books as f64;
+    let mut edge = |book: usize| {
+        let shift = if book.is_multiple_of(books) {
+            0.0
+        } else {
+            (random.share() - 0.5) * 0.5
+        };
+        case * CASE + 1 + ((book as f64 + shift) * width).round() as usize
+    };
+    let edges: Vec<_> = (0..=books).map(&mut edge).collect();
+    edges.array_windows().copied().collect()
 }
 
 /// Paints the six walls of one floor: red, green, blue and alpha of every pixel, lowest row first.
 pub fn paint_floor(floor: i32, pixels: &mut [u8]) {
-    let (shelves, _) = pixels.as_chunks_mut::<{ WALL_BYTES / SHELVES }>();
-    for (place, shelf) in shelves.iter_mut().enumerate() {
-        let address = Address {
-            floor,
-            wall: place / SHELVES,
-            shelf: SHELVES - 1 - place % SHELVES,
-            book: 0,
-        };
-        let mut random = SeededRandom::new(address.seed());
+    let (rows, _) = pixels.as_chunks_mut::<{ WALL_BYTES / ROWS }>();
+    for (place, row) in rows.iter_mut().enumerate() {
+        let shelf = SHELVES - place % ROWS;
+        let mut random = SeededRandom::new(
+            Address {
+                floor,
+                wall: place / ROWS,
+                shelf,
+                book: 0,
+            }
+            .seed(),
+        );
+        if shelf == SHELVES {
+            // long planks behind the stairs
+            paint_wood(&mut random, row, 24, |x, y| {
+                Some(if is_post(x) {
+                    1.0
+                } else if y % 5 == 0 {
+                    0.3
+                } else {
+                    0.5
+                })
+            });
+            continue;
+        }
         let spines = random_shelf(&mut random);
-        paint_wood(&mut random, shelf);
+        paint_wood(&mut random, row, 6, |x, y| match y {
+            1 => Some(0.62),
+            2 => Some(1.0),
+            _ => is_post(x).then_some(1.0),
+        });
         for spine in &spines {
-            paint_book(spine, shelf);
+            paint_book(spine, row);
         }
     }
 }
 
-fn paint_wood(random: &mut SeededRandom, shelf: &mut [u8]) {
+/// The first and the last column of a bookcase.
+fn is_post(x: usize) -> bool {
+    x.is_multiple_of(CASE) || (x + 1).is_multiple_of(CASE)
+}
+
+/// One tone of wood runs over a few pixels, up to `grain`. `light` gives the light of the wood at a pixel. Without wood
+/// there is the dark back of the bookcase.
+fn paint_wood(
+    random: &mut SeededRandom,
+    row: &mut [u8],
+    grain: usize,
+    light: impl Fn(usize, usize) -> Option<f64>,
+) {
     for y in 0..TALL {
-        let mut grain = (WOOD[0], 0);
-        for x in 0..SIDE {
-            // one tone of wood runs over a few pixels
-            grain = if x < grain.1 {
-                grain
-            } else {
-                (random.one(&WOOD), x + random.int(2, 6))
-            };
-            let is_wood = y == 1 || y == 2 || x == 0 || x == SIDE - 1;
-            let color = if is_wood { grain.0 } else { random.one(&BACK) };
-            put(shelf, x, y, color, if y == 1 { 0.62 } else { 1.0 });
+        let (mut tone, mut end) = (WOOD[0], 0);
+        for x in 0..WIDE {
+            if x == end {
+                (tone, end) = (random.one(&WOOD), x + random.int(grain / 3, grain));
+            }
+            let (color, light) =
+                light(x, y).map_or_else(|| (random.one(&BACK), 1.0), |light| (tone, light));
+            put(row, x, y, color, light);
         }
     }
 }
 
-fn paint_book(spine: &Spine, shelf: &mut [u8]) {
+fn paint_book(spine: &Spine, row: &mut [u8]) {
     for y in 0..spine.height {
         let label = spine
             .label
@@ -151,39 +195,42 @@ fn paint_book(spine: &Spine, shelf: &mut [u8]) {
         for x in spine.from..spine.to {
             let is_left_half = (x - spine.from) * 2 < spine.to - spine.from;
             let side = if is_left_half { 1.0 } else { 0.74 };
-            put(shelf, x, FOOT + y, color, spine.shade * side * foot);
+            put(row, x, FOOT + y, color, spine.shade * side * foot);
         }
     }
 }
 
-fn put(shelf: &mut [u8], x: usize, y: usize, color: Color, light: f64) {
-    let at = (y * SIDE + x) * 4;
+fn put(row: &mut [u8], x: usize, y: usize, color: Color, light: f64) {
+    let at = (y * WIDE + x) * 4;
     let [red, green, blue] = color.map(|part| (f64::from(part) * light) as u8);
-    shelf[at..at + 4].copy_from_slice(&[red, green, blue, 255]);
+    row[at..at + 4].copy_from_slice(&[red, green, blue, 255]);
 }
 
 /// The book at a point of a wall. `u` goes from left to right and `v` from the bottom to the top, both from 0 to 1.
-pub fn book_at(floor: i32, wall: usize, u: f64, v: f64) -> Aim {
-    let row = ((v * SHELVES as f64) as usize).min(SHELVES - 1);
+pub fn book_at(floor: i32, wall: usize, u: f64, v: f64) -> Option<Aim> {
+    let row = ((v * ROWS as f64) as usize).min(SHELVES);
+    if row == 0 {
+        return None;
+    }
     let first = Address {
         floor,
         wall,
-        shelf: SHELVES - 1 - row,
+        shelf: SHELVES - row,
         book: 0,
     };
     let spines = random_shelf(&mut SeededRandom::new(first.seed()));
     let book = spines
         .iter()
-        .position(|spine| u * (SIDE as f64) < spine.to as f64)
+        .position(|spine| u * (WIDE as f64) < spine.to as f64)
         .unwrap_or(BOOKS - 1);
     let Spine {
         from, to, height, ..
     } = spines[book];
     let foot = row * TALL + FOOT;
-    Aim {
+    Some(Aim {
         address: Address { book, ..first },
         edges: [from, foot, to, foot + height].map(|edge| edge as f32),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -202,16 +249,24 @@ mod tests {
     }
 
     #[test]
-    fn shelf_is_full_without_holes() {
+    fn books_fill_every_case_from_post_to_post() {
         for shelf in many_shelves() {
             assert_eq!(shelf.len(), 35);
-            assert_eq!((shelf[0].from, shelf[34].to), (1, SIDE - 1));
             assert!(
                 shelf
                     .iter()
                     .all(|book| book.from < book.to && FOOT + book.height < TALL)
             );
-            assert!(shelf.windows(2).all(|pair| pair[0].to == pair[1].from));
+            for (n, case) in shelf
+                .chunk_by(|a, b| a.from / CASE == b.from / CASE)
+                .enumerate()
+            {
+                assert_eq!(
+                    (case[0].from, case[case.len() - 1].to),
+                    (n * CASE + 1, (n + 1) * CASE - 1)
+                );
+                assert!(case.windows(2).all(|pair| pair[0].to == pair[1].from));
+            }
         }
     }
 
@@ -244,8 +299,8 @@ mod tests {
     #[test]
     fn every_shelf_looks_different() {
         let floors = [-1, 0, 1].map(painted).concat();
-        let shelves: HashSet<_> = floors.chunks(WALL_BYTES / SHELVES).collect();
-        assert_eq!(shelves.len(), 3 * WALLS * SHELVES);
+        let rows: HashSet<_> = floors.chunks(WALL_BYTES / ROWS).collect();
+        assert_eq!(rows.len(), 3 * WALLS * ROWS);
     }
 
     #[test]
@@ -254,17 +309,20 @@ mod tests {
             let is_book = |x, y| {
                 !BACK
                     .iter()
-                    .any(|tone| picture[(y * SIDE + x) * 4..].starts_with(tone))
+                    .any(|tone| picture[(y * WIDE + x) * 4..].starts_with(tone))
             };
-            for (shelf, x) in (0..SHELVES).flat_map(|shelf| (1..SIDE - 1).map(move |x| (shelf, x)))
+            for (shelf, x) in (0..SHELVES)
+                .flat_map(|shelf| (0..WIDE).map(move |x| (shelf, x)))
+                .filter(|(_, x)| !is_post(*x))
             {
-                let bottom = (SHELVES - 1 - shelf) * TALL;
+                let bottom = (SHELVES - shelf) * TALL;
                 let aim = book_at(
                     -7,
                     wall,
                     (x as f64 + 0.5) / 80.0,
-                    (bottom as f64 + 8.0) / 80.0,
-                );
+                    (bottom as f64 + 8.0) / 96.0,
+                )
+                .unwrap();
                 let [left, foot, right, top] = aim.edges.map(|edge| edge as usize);
                 assert_eq!(
                     (aim.address.floor, aim.address.wall, aim.address.shelf),
@@ -282,9 +340,16 @@ mod tests {
     }
 
     #[test]
+    fn plain_wood_below_the_shelves_has_no_book() {
+        assert!((0..WIDE).all(|x| book_at(0, 0, x as f64 / 80.0, 0.9 / 6.0).is_none()));
+        assert!((0..WIDE).all(|x| book_at(0, 0, x as f64 / 80.0, 1.1 / 6.0).is_some()));
+    }
+
+    #[test]
     fn books_count_from_left_to_right() {
-        let books: Vec<_> = (0..SIDE)
-            .map(|x| book_at(3, 2, x as f64 / 80.0, 0.5).address.book)
+        let books: Vec<_> = (0..WIDE)
+            .filter_map(|x| book_at(3, 2, x as f64 / 80.0, 0.5))
+            .map(|aim| aim.address.book)
             .collect();
         assert!(books.is_sorted());
         assert_eq!(books.iter().collect::<HashSet<_>>().len(), BOOKS);
@@ -292,8 +357,8 @@ mod tests {
 
     #[test]
     fn edges_of_the_wall_belong_to_the_nearest_book() {
-        let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
-            .map(|(u, v)| book_at(0, 0, u, v).address);
+        let corners = [(0.0, 0.2), (1.0, 0.2), (0.0, 1.0), (1.0, 1.0)]
+            .map(|(u, v)| book_at(0, 0, u, v).unwrap().address);
         assert_eq!(
             corners.map(|at| (at.shelf, at.book)),
             [(4, 0), (4, 34), (0, 0), (0, 34)]
