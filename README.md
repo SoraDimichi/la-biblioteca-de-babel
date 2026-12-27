@@ -4,6 +4,18 @@ A 2.5D first-person exploration game inside Jorge Luis Borges' [Library of Babel
 
 **[Play it here](https://soradimichi.github.io/la-biblioteca-de-babel/)**
 
+## This game is 2.5D
+
+**This game is 2.5D, not 3D. This is its most important rule.**
+
+- The map is flat. It has no heights.
+- For every column of the picture, one ray goes over the map. This technique is a raycaster.
+- The spiral is a mathematical trick. The height of the stairs follows from the angle around the shaft, so the floor rises when you walk around.
+- When you look up or down, the picture slides. Upright lines always stay upright.
+- There are no 3D models, no triangles, no 3D camera and no WebGL. Rust paints every pixel.
+
+Do not add real 3D to this project. When something looks impossible in 2.5D, find a mathematical trick. A test checks that the page never asks for a 3D context.
+
 ## Concept
 
 > *The universe (which others call the Library) is composed of an indefinite, perhaps infinite, number of hexagonal galleries.*
@@ -28,11 +40,10 @@ Walk the spiral. Pick a book. Read gibberish — or perhaps find meaning.
 ## Technical
 
 - The game is Rust, compiled to WebAssembly. It has no dependencies.
-- It is a 2.5D raycaster: a flat map, and one ray for every column of the picture. It uses no 3D models and no graphics card.
-- The spiral is a mathematical trick. The height of the stairs follows from the angle around the shaft, so the floor rises when you walk around.
-- Rust paints every pixel. The page is one TypeScript file: it sends keys, mouse and time to the game, and shows the picture.
+- The page is one TypeScript file: it sends keys, mouse and time to the game, and shows the picture.
 - The only light is just behind your eyes. Far things are black.
-- The stairs wind up around a round shaft, like in a lighthouse. In front of every bookcase they climb exactly one shelf, so all shelves line up and the stairs never cover a book.
+- The stairs are old dark stone. They wind up around a round shaft, like in a lighthouse. In front of every bookcase they climb exactly one shelf, so all shelves line up and no step covers a book.
+- A golden inscription in Phoenician letters winds up the stone parapet. That alphabet has 22 letters, like the alphabet of the Library.
 - A randomizer makes the books of every shelf from the address of the shelf. The same address always gives the same books.
 - Babel text: 25 symbols (22 letters, space, comma, period), 410 pages in every book
 - The download is about 49 KB. A slow computer gets a picture with larger pixels.
@@ -71,6 +82,7 @@ game/src/
   sight.rs       Finds the book that the eyes point at
   light.rs       Light, and the prepared colors of all paints
   shelf.rs       The book randomizer
+  stone.rs       The stone of the stairs, and the inscription
   stack.rs       Pictures of the books on all floors in sight
   text.rs        Text of every page
   address.rs     Address of a book, and its seed
