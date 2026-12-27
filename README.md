@@ -36,7 +36,7 @@ Walk the spiral. Pick a book. Read gibberish — or perhaps find meaning.
 | **A / D** | Step to the side. In an open book: flip pages |
 | **Space** | Close the book |
 | **Escape** | Free the mouse |
-| **F3** | Show the speed |
+| **F3** | Hide or show the frames per second, at the top left |
 
 ## Technical
 

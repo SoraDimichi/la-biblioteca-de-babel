@@ -40,7 +40,7 @@ impl Game {
             open: None,
             held: vec![],
             is_caught: false,
-            is_measured: false,
+            is_measured: true,
         }
     }
 
@@ -118,15 +118,15 @@ impl Game {
         self.player.view(self.aim)
     }
 
-    /// `speed` is there on request only.
-    pub fn overlay(&self, speed: [u32; 2]) -> String {
+    /// `fps` is the number of frames of a second, or 0 when nobody knows it yet.
+    pub fn overlay(&self, fps: u32) -> String {
         if let Some(book) = &self.open {
             return overlay::reading(book.address, book.left);
         }
         overlay::walking(
             self.aim.map(|aim| aim.address),
             self.is_caught,
-            self.is_measured.then_some(speed),
+            Some(fps).filter(|fps| self.is_measured && *fps > 0),
         )
     }
 }
@@ -136,7 +136,7 @@ mod tests {
     use super::*;
 
     const FRAME: f32 = 1.0 / 60.0;
-    const SPEED: [u32; 2] = [60, 100];
+    const SPEED: u32 = 60;
 
     /// The mouse is caught, and the eyes point at a book on wall 3, where the person starts.
     fn at_a_book() -> Game {
@@ -297,11 +297,12 @@ mod tests {
     }
 
     #[test]
-    fn f3_shows_and_hides_the_speed() {
+    fn f3_hides_and_shows_the_meter() {
         let mut game = Game::new();
-        tap(&mut game, "F3");
-        assert!(game.overlay(SPEED).contains("60 fps"));
+        assert!(game.overlay(SPEED).contains("60 fps") && !game.overlay(0).contains("fps"));
         tap(&mut game, "F3");
         assert!(!game.overlay(SPEED).contains("fps"));
+        tap(&mut game, "F3");
+        assert!(game.overlay(SPEED).contains("60 fps"));
     }
 }

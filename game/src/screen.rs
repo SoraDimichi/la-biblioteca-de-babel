@@ -2,7 +2,7 @@
 
 use crate::game::Game;
 use crate::light::Light;
-use crate::pace::Pace;
+use crate::pace::{Meter, Pace};
 use crate::picture::{self, View};
 use crate::stack::Stack;
 
@@ -14,6 +14,7 @@ const LARGEST: f64 = 4_000_000.0;
 pub struct Screen {
     pub game: Game,
     pace: Pace,
+    meter: Meter,
     stack: Stack,
     light: Light,
     time: f64,
@@ -40,6 +41,7 @@ impl Screen {
         Self {
             game: Game::new(),
             pace: Pace::new(),
+            meter: Meter::new(),
             stack: Stack::new(&mut light),
             light,
             time: 0.0,
@@ -53,6 +55,7 @@ impl Screen {
 
     /// Time is in milliseconds, and the window is in pixels of the screen.
     pub fn frame(&mut self, time: f64, window: [f64; 2]) -> Frame<'_> {
+        self.meter.count(time);
         let ms = time - self.time;
         self.time = time;
         if self.is_painted {
@@ -63,9 +66,7 @@ impl Screen {
 
         let finest = (window[0] * window[1] / LARGEST).sqrt().ceil() as usize;
         let coarse = self.pace.coarse.max(finest);
-        let html = self
-            .game
-            .overlay([self.pace.fps() as u32, 100 / coarse as u32]);
+        let html = self.game.overlay(self.meter.fps);
         let is_new = html != self.overlay;
         self.overlay = html;
         let overlay = is_new.then_some(self.overlay.as_str());
@@ -153,6 +154,26 @@ mod tests {
             (Some([50, 30]), Some(1500))
         );
         assert_eq!(screen.frame(48.0, [0.0, 0.0]).size, Some([1, 1]));
+    }
+
+    #[test]
+    fn meter_counts_the_frames_of_a_second() {
+        let mut screen = shown();
+        // it counts also when nobody moves
+        let meters: Vec<_> = (1..=300)
+            .filter_map(|n| {
+                screen
+                    .frame(16.0 + f64::from(n) * 6.95, WINDOW)
+                    .overlay
+                    .map(str::to_owned)
+            })
+            .collect();
+        assert!(
+            meters[0].contains("<p class=\"meter\">144 fps</p>"),
+            "{}",
+            meters[0]
+        );
+        assert_eq!(meters.len(), 1);
     }
 
     #[test]

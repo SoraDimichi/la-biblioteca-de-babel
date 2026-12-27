@@ -71,9 +71,34 @@ impl Pace {
         self.limit = self.now * 1.2;
         self.wait = 0;
     }
+}
 
-    pub fn fps(&self) -> f64 {
-        1000.0 / self.now
+/// Counts the frames of a second.
+pub struct Meter {
+    /// 0 until the first count.
+    pub fps: u32,
+    frames: u32,
+    start: f64,
+}
+
+impl Meter {
+    pub fn new() -> Self {
+        Self {
+            fps: 0,
+            frames: 0,
+            start: f64::NEG_INFINITY,
+        }
+    }
+
+    /// A frame comes at a time in milliseconds. The number changes twice in a second, so eyes can read it.
+    pub fn count(&mut self, time: f64) {
+        self.frames += 1;
+        let span = time - self.start;
+        if span < 500.0 {
+            return;
+        }
+        self.fps = (f64::from(self.frames) * 1000.0 / span).round() as u32;
+        (self.frames, self.start) = (0, time);
     }
 }
 
@@ -103,7 +128,7 @@ mod tests {
     fn fast_machine_keeps_small_pixels() {
         let pace = run(60.0, |_| 16.7);
         assert_eq!(pace.coarse, 1);
-        assert!((pace.fps() - 60.0).abs() < 1.0);
+        assert!((1000.0 / pace.now - 60.0).abs() < 1.0);
     }
 
     #[test]
@@ -118,7 +143,7 @@ mod tests {
         let mut pace = run(60.0, frame);
         let is_slow = |_: &u32| {
             pace.run(1.0, frame);
-            pace.fps() < 41.0
+            pace.now > 1000.0 / 41.0
         };
         let slow_seconds = (0..600).filter(is_slow).count();
         assert!(slow_seconds < 20, "{slow_seconds} of 600 seconds are slow");
