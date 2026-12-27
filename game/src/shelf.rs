@@ -121,50 +121,45 @@ fn random_edges(random: &mut SeededRandom, case: usize) -> Vec<[usize; 2]> {
     edges.array_windows().copied().collect()
 }
 
-/// Paints the six walls of one floor. Every pixel gets the number of a paint. The pixels go column by column, and every
-/// column starts at the bottom.
-pub fn paint_floor(floor: i32, light: &mut Light, pixels: &mut [u8]) {
-    let (walls, _) = pixels.as_chunks_mut::<WALL>();
-    for (place, wall) in walls.iter_mut().enumerate() {
-        for row in 0..ROWS {
-            let shelf = SHELVES - row;
-            let mut random = SeededRandom::new(
-                Address {
-                    floor,
-                    wall: place,
-                    shelf,
-                    book: 0,
-                }
-                .seed(),
-            );
-            let mut row = Row {
-                pixels: wall,
-                bottom: row * TALL,
-                light,
-            };
-            if shelf == SHELVES {
-                // long planks behind the stairs
-                row.paint_wood(&mut random, 24, |x, y| {
-                    Some(if is_post(x) {
-                        1.0
-                    } else if y % 5 == 0 {
-                        0.3
-                    } else {
-                        0.5
-                    })
-                });
-                continue;
-            }
-            let spines = random_shelf(&mut random);
-            row.paint_wood(&mut random, 6, |x, y| match y {
-                1 => Some(0.62),
-                2 => Some(1.0),
-                _ => is_post(x).then_some(1.0),
-            });
-            for spine in &spines {
-                row.paint_book(spine);
-            }
+/// Paints one row of a wall: the wood behind the stairs is row 0, and above it are the shelves. Every pixel of the wall gets the
+/// number of a paint. The pixels go column by column, and every column starts at the bottom.
+pub fn paint_row(floor: i32, wall: usize, row: usize, light: &mut Light, pixels: &mut [u8]) {
+    let shelf = SHELVES - row;
+    let mut random = SeededRandom::new(
+        Address {
+            floor,
+            wall,
+            shelf,
+            book: 0,
         }
+        .seed(),
+    );
+    let mut row = Row {
+        pixels,
+        bottom: row * TALL,
+        light,
+    };
+    if shelf == SHELVES {
+        // long planks behind the stairs
+        row.paint_wood(&mut random, 24, |x, y| {
+            Some(if is_post(x) {
+                1.0
+            } else if y % 5 == 0 {
+                0.3
+            } else {
+                0.5
+            })
+        });
+        return;
+    }
+    let spines = random_shelf(&mut random);
+    row.paint_wood(&mut random, 6, |x, y| match y {
+        1 => Some(0.62),
+        2 => Some(1.0),
+        _ => is_post(x).then_some(1.0),
+    });
+    for spine in &spines {
+        row.paint_book(spine);
     }
 }
 
@@ -263,7 +258,11 @@ mod tests {
 
     fn painted(floor: i32, light: &mut Light) -> Vec<u8> {
         let mut pixels = vec![0; WALLS * WALL];
-        paint_floor(floor, light, &mut pixels);
+        for (wall, pixels) in pixels.as_chunks_mut::<WALL>().0.iter_mut().enumerate() {
+            for row in 0..ROWS {
+                paint_row(floor, wall, row, light, pixels);
+            }
+        }
         pixels
     }
 

@@ -127,6 +127,23 @@ test.describe("Library of Babel", () => {
       await page.screenshot({ path: "e2e/screenshots/02-turned.png" });
     });
 
+    test("a copy of the game that answers late does not stop the others", async ({ page }) => {
+      const answerLate = () => {
+        const answer = self.postMessage.bind(self) as (...message: unknown[]) => void;
+        Object.assign(self, { postMessage: (...message: unknown[]) => setTimeout(() => answer(...message), 40) });
+      };
+      const copy = page.workers().find((worker) => worker.url().includes("copy"));
+      test.skip(!copy, "WebKit does not show the copies to a test");
+      await copy?.evaluate(answerLate);
+      await page.keyboard.down("ArrowLeft");
+      await expect.poll(() => measureMotion(page)).toBeGreaterThan(3);
+      await page.keyboard.up("ArrowLeft");
+      await expect.poll(() => measureMotion(page)).toBeLessThan(1);
+      await expect.poll(async () => compare(await readScreen(page), await readPicture(page))).toBeLessThan(4);
+      const fps = Number.parseInt((await page.locator(".meter").textContent()) ?? "");
+      expect(fps).toBeLessThan(55);
+    });
+
     test("a key does not stay down when the window loses the keyboard", async ({ page }) => {
       await page.keyboard.down("ArrowLeft");
       await expect.poll(() => measureMotion(page)).toBeGreaterThan(3);

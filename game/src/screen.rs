@@ -20,6 +20,8 @@ pub struct Screen {
     meter: Meter,
     stack: Stack,
     light: Light,
+    /// Width and height of the window, in pixels of the screen.
+    window: [f64; 2],
     time: f64,
     overlay: String,
     /// Which part of the picture this copy paints, and the number of all parts.
@@ -56,6 +58,7 @@ impl Screen {
             meter: Meter::new(),
             stack: Stack::new(&mut light),
             light,
+            window: [0.0; 2],
             time: 0.0,
             overlay: String::new(),
             part: [0, 1],
@@ -66,8 +69,18 @@ impl Screen {
         }
     }
 
-    /// Time is in milliseconds, and the window is in pixels of the screen.
-    pub fn frame(&mut self, time: f64, window: [f64; 2]) -> Frame<'_> {
+    /// Something happened to a control. The window has `Width` and `Height`, in pixels of the screen. For all others see
+    /// `Game::input`.
+    pub fn input(&mut self, control: &str, value: f64) {
+        match control {
+            "Width" => self.window[0] = value,
+            "Height" => self.window[1] = value,
+            _ => self.game.input(control, value),
+        }
+    }
+
+    /// Time is in milliseconds.
+    pub fn frame(&mut self, time: f64) -> Frame<'_> {
         self.meter.count(time);
         let ms = time - self.time;
         self.time = time;
@@ -77,14 +90,14 @@ impl Screen {
         self.is_painted = false;
         self.game.step((ms / 1000.0).min(LONGEST_STEP) as f32);
 
-        let finest = (window[0] * window[1] / LARGEST).sqrt().ceil() as usize;
+        let finest = (self.window[0] * self.window[1] / LARGEST).sqrt().ceil() as usize;
         let coarse = self.pace.coarse.max(finest);
         let html = self.game.overlay(self.meter.fps);
         let is_new = html != self.overlay;
         self.overlay = html;
         let overlay = is_new.then_some(self.overlay.as_str());
         // an open book covers the picture
-        let size = window.map(|side| (side as usize / coarse).max(1));
+        let size = self.window.map(|side| (side as usize / coarse).max(1));
         let view = self.game.view();
         if self.game.is_reading() || (size, Some(view)) == (self.size, self.view) {
             return Frame {
@@ -124,17 +137,30 @@ mod tests {
 
     const WINDOW: [f64; 2] = [160.0, 90.0];
 
+    impl Screen {
+        fn open(window: [f64; 2]) -> Self {
+            let mut screen = Self::new();
+            screen.resize(window);
+            screen
+        }
+
+        fn resize(&mut self, [width, height]: [f64; 2]) {
+            self.input("Width", width);
+            self.input("Height", height);
+        }
+    }
+
     /// A screen that already shows the game.
     fn shown() -> Screen {
-        let mut screen = Screen::new();
-        screen.frame(16.0, WINDOW);
+        let mut screen = Screen::open(WINDOW);
+        screen.frame(16.0);
         screen
     }
 
     #[test]
     fn first_frame_has_everything() {
-        let mut screen = Screen::new();
-        let frame = screen.frame(16.0, WINDOW);
+        let mut screen = Screen::open(WINDOW);
+        let frame = screen.frame(16.0);
         assert!(frame.overlay.unwrap().contains("click to look around"));
         let strip = frame.strip.unwrap();
         assert_eq!((strip.size, strip.first_column), ([160, 90], 0));
@@ -155,7 +181,8 @@ mod tests {
                 screen.game.input("Lock", 1.0);
                 screen.game.input("KeyW", f64::from(n % 3));
                 screen.game.input("MouseX", 60.0);
-                let strip = screen.frame(f64::from(n) * 40.0, window).strip.unwrap();
+                screen.resize(window);
+                let strip = screen.frame(f64::from(n) * 40.0).strip.unwrap();
                 (strip.first_column * strip.size[1], strip.pixels.to_vec())
             };
             let (_, whole) = play(&mut alone);
@@ -173,7 +200,7 @@ mod tests {
     #[test]
     fn nothing_changes_when_nobody_moves() {
         let frame = &mut shown();
-        let frame = frame.frame(32.0, WINDOW);
+        let frame = frame.frame(32.0);
         assert!(frame.overlay.is_none() && frame.strip.is_none());
     }
 
@@ -181,15 +208,17 @@ mod tests {
     fn a_step_brings_a_new_picture() {
         let mut screen = shown();
         screen.game.input("KeyW", 1.0);
-        assert!(screen.frame(32.0, WINDOW).strip.is_some());
+        assert!(screen.frame(32.0).strip.is_some());
     }
 
     #[test]
     fn picture_follows_the_window() {
         let mut screen = shown();
-        let strip = screen.frame(32.0, [50.0, 30.0]).strip.unwrap();
+        screen.resize([50.0, 30.0]);
+        let strip = screen.frame(32.0).strip.unwrap();
         assert_eq!((strip.size, strip.pixels.len()), ([50, 30], 1500));
-        let strip = screen.frame(48.0, [0.0, 0.0]).strip.unwrap();
+        screen.resize([0.0, 0.0]);
+        let strip = screen.frame(48.0).strip.unwrap();
         assert_eq!((strip.size, strip.pixels.len()), ([1, 1], 1));
     }
 
@@ -200,7 +229,7 @@ mod tests {
         let meters: Vec<_> = (1..=300)
             .filter_map(|n| {
                 screen
-                    .frame(16.0 + f64::from(n) * 6.95, WINDOW)
+                    .frame(16.0 + f64::from(n) * 6.95)
                     .overlay
                     .map(str::to_owned)
             })
@@ -215,7 +244,7 @@ mod tests {
 
     #[test]
     fn very_large_window_gets_larger_pixels() {
-        let size = |window: [f64; 2]| Screen::new().frame(16.0, window).strip.unwrap().size;
+        let size = |window: [f64; 2]| Screen::open(window).frame(16.0).strip.unwrap().size;
         assert_eq!(size([1920.0, 1080.0]), [1920, 1080]);
         assert_eq!(size([3840.0, 2160.0]), [1920, 1080]);
     }
@@ -226,7 +255,7 @@ mod tests {
         screen.game.input("ArrowRight", 1.0);
         let sizes: Vec<_> = (1..15)
             .map(|n| {
-                let frame = screen.frame(f64::from(n) * 100.0, WINDOW);
+                let frame = screen.frame(f64::from(n) * 100.0);
                 frame.strip.unwrap().size
             })
             .collect();
@@ -238,7 +267,7 @@ mod tests {
         let mut screen = shown();
         let [x, y] = screen.game.view().place;
         screen.game.input("KeyW", 1.0);
-        screen.frame(60_000.0, WINDOW);
+        screen.frame(60_000.0);
         let after = screen.game.view().place;
         assert!((after[0] - x).hypot(after[1] - y) < 0.2);
     }
@@ -248,11 +277,12 @@ mod tests {
         let mut screen = shown();
         screen.game.input("Lock", 1.0);
         screen.game.input("Click", 1.0);
-        let frame = screen.frame(32.0, [50.0, 30.0]);
+        screen.resize([50.0, 30.0]);
+        let frame = screen.frame(32.0);
         assert!(frame.overlay.unwrap().contains("<h1>"));
         assert!(frame.strip.is_none());
         screen.game.input("Space", 1.0);
-        let frame = screen.frame(48.0, [50.0, 30.0]);
+        let frame = screen.frame(48.0);
         assert!(!frame.overlay.unwrap().contains("<h1>"));
         assert_eq!(frame.strip.unwrap().size, [50, 30]);
     }
@@ -263,7 +293,7 @@ mod tests {
         let mut screen = shown();
         let before = screen.pixels.clone();
         screen.game.player.floor += 2;
-        screen.frame(32.0, WINDOW);
+        screen.frame(32.0);
         let changed = before
             .iter()
             .zip(&screen.pixels)

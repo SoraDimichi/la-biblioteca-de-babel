@@ -1,7 +1,6 @@
-import { Kind, type Strip, type ToCopy, type ToPage } from "./messages";
+import type { Answer, OpenCopy, Turn } from "./messages";
 
-// One copy of the game, in its own thread. All copies get the same keys and the same frames, so they always play the same game.
-// Every copy paints its own strip of the picture. The first copy collects the strips and shows them together.
+// One copy of the game, in its own thread. It plays every turn and paints its own part of the picture.
 // The other side of this file is game/src/page.rs.
 
 type Game = {
@@ -10,74 +9,38 @@ type Game = {
   inbox(): number;
   input(size: number, value: number): void;
   paint_part(part: number, parts: number): void;
-  frame(time: number, width: number, height: number): void;
+  frame(time: number): void;
 };
 
-let game: Game;
-/** Only the first copy has it. */
-let screen: OffscreenCanvasRenderingContext2D | undefined;
-let parts = 1;
-let strips: Strip[] = [];
-let html: string | undefined;
+function open({ module, part, parts }: OpenCopy) {
+  let answer: Answer = {};
+  // New memory for every strip would be 1 GB in a second. The browser stops the game when it cleans that up.
+  let spare: ArrayBuffer[] = [];
+  const page = {
+    show(at: number, count: number, firstColumn: number, width: number, height: number) {
+      const size = count * 4;
+      spare = spare.filter((memory) => memory.byteLength === size);
+      const pixels = new Uint8ClampedArray(spare.pop() ?? new ArrayBuffer(size));
+      pixels.set(new Uint8ClampedArray(game.memory.buffer, at, size));
+      answer.strip = { pixels, firstColumn, width, height };
+    },
+    overlay(at: number, size: number) {
+      answer.html = new TextDecoder().decode(new Uint8Array(game.memory.buffer, at, size));
+    },
+  };
+  const game = new WebAssembly.Instance(module, { page }).exports as Game;
+  game.paint_part(part, parts);
 
-function tell(message: ToPage, transfer: Transferable[] = []) {
-  self.postMessage(message, { transfer });
-}
-
-/** What the game can ask for during a frame. */
-const page = {
-  show(at: number, count: number, firstColumn: number, width: number, height: number) {
-    const pixels = new Uint8ClampedArray(game.memory.buffer, at, count * 4).slice();
-    const strip: Strip = { kind: Kind.Strip, pixels, firstColumn, width, height };
-    if (screen) strips.push(strip);
-    else tell(strip, [pixels.buffer]);
-  },
-  overlay(at: number, size: number) {
-    html = new TextDecoder().decode(new Uint8Array(game.memory.buffer, at, size));
-  },
-};
-
-function start(message: ToCopy & { kind: Kind.Start }) {
-  game = new WebAssembly.Instance(message.module, { page }).exports as Game;
-  parts = message.parts;
-  game.paint_part(message.part, parts);
-  if (!message.screen) return;
-
-  const context = message.screen.getContext("2d", { alpha: false });
-  if (!context) throw new Error("This browser cannot draw.");
-  screen = context;
-}
-
-/** The picture comes column by column. So the canvas lies on its side, and the style in index.html turns it. */
-function put(canvas: OffscreenCanvas, { pixels, firstColumn, width, height }: Strip) {
-  if (canvas.width !== height) canvas.width = height;
-  if (canvas.height !== width) canvas.height = width;
-  if (pixels.length > 0) screen?.putImageData(new ImageData(pixels, height), 0, firstColumn);
-}
-
-/** The first copy ends the frame when all strips are there, or when there is no new picture. */
-function finish() {
-  if (!screen || (strips.length > 0 && strips.length < parts)) return;
-
-  for (const strip of strips) put(screen.canvas, strip);
-  tell({ kind: Kind.Shown, html });
-  strips = [];
-  html = undefined;
-}
-
-self.addEventListener("message", ({ data }: MessageEvent<ToCopy>) => {
-  switch (data.kind) {
-    case Kind.Start:
-      return start(data);
-    case Kind.Control: {
-      const { written } = new TextEncoder().encodeInto(data.name, new Uint8Array(game.memory.buffer, game.inbox(), 32));
-      return game.input(written, data.value);
+  self.addEventListener("message", ({ data: { time, controls, used } }: MessageEvent<Turn>) => {
+    answer = {};
+    spare.push(...used);
+    for (const [name, value] of controls) {
+      const { written } = new TextEncoder().encodeInto(name, new Uint8Array(game.memory.buffer, game.inbox(), 32));
+      game.input(written, value);
     }
-    case Kind.Frame:
-      game.frame(data.time, data.width, data.height);
-      return finish();
-    case Kind.Strip:
-      strips.push(data);
-      return finish();
-  }
-});
+    game.frame(time);
+    self.postMessage(answer, { transfer: answer.strip ? [answer.strip.pixels.buffer] : [] });
+  });
+}
+
+self.addEventListener("message", ({ data }: MessageEvent<OpenCopy>) => open(data), { once: true });

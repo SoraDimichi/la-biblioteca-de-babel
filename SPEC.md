@@ -48,19 +48,20 @@ Several copies of the game play in step. Every copy runs in its own thread. All 
 
 | File | Task |
 |------|------|
-| `src/main.ts` | The page. It opens the copies, sends controls and frames to all of them, and shows the HTML above the picture. |
-| `src/copy.ts` | One copy. The first copy has the canvas. It waits for the strips of all copies and shows them together, so a picture never has parts of two frames. |
-| `src/messages.ts` | The messages between the page and the copies |
+| `src/main.ts` | The page. It sends all controls to the screen, and shows the HTML above the picture. It has no part in a frame. |
+| `src/screen.ts` | The screen, in its own thread. It opens the copies and has the canvas. At every refresh of the screen it gives all copies the same turn: the time and the new controls. It shows a picture when the strips of all copies are there, so a picture never has parts of two frames. |
+| `src/copy.ts` | One copy of the game, in its own thread |
+| `src/messages.ts` | The messages between them |
 
-The next frame starts only when the last one is on the screen. After the first error the page stops all copies and shows the reason.
+After the first error the page stops all threads and shows the reason.
 
 TypeScript and Rust meet in two files: `src/copy.ts` and `game/src/page.rs`.
 
 | TypeScript calls the game | Meaning |
 |---------------------------|---------|
 | `paint_part(part, parts)` | This copy paints one part of the picture |
-| `input(size, value)` | A control changed. The name of the control is at the address from `inbox()`. |
-| `frame(time, width, height)` | Move the game on to this time and show it |
+| `input(size, value)` | A control changed: a key, the mouse, or the size of the window. The name of the control is at the address from `inbox()`. |
+| `frame(time)` | Move the game on to this time and show it |
 
 | The game calls TypeScript | Meaning |
 |---------------------------|---------|
@@ -83,9 +84,11 @@ Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has 
 ## Speed
 
 - Up to 8 copies of the game paint the picture together, one for every processor core. More copies are not faster.
+- A new turn starts at every refresh of the screen, also when the last picture is late. A late picture is still shown, and the next one waits for the next refresh. From then on there is one picture in reserve, until nobody moves. So one short delay costs one refresh and not more.
+- The strips use the same memory again and again. New memory for every strip is 1 GB in a second, and the browser stops the game when it cleans that up.
 - Things come from near to far, and every row of a column gets paint only once. When a column is full, its ray ends.
 - When nothing changes, the game paints nothing.
-- When the floor changes, the game paints only the books of the floors that came into sight.
+- A lap goes up or down two floors. The game paints the books of the next lap in advance, one shelf in a frame.
 - One pixel of the picture is one pixel of the screen. A picture has at most 4 million pixels. On a larger screen, one pixel of the picture covers 2 x 2 pixels of the screen.
 - The game measures the frames of every second. When a normal frame takes more than 24 ms, the pixels of the picture get larger, at most 4 x 4 pixels of the screen. After some good seconds the game tries smaller pixels again. When even the largest pixels are slow, it looks for the smallest pixels that are not slower.
 

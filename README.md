@@ -42,7 +42,8 @@ Walk the spiral. Pick a book. Read gibberish — or perhaps find meaning.
 
 - The game is Rust, compiled to WebAssembly. It has no dependencies.
 - Up to 8 copies of the game play in step, each in its own thread. All copies get the same keys, mouse and time, and every copy paints its own strip of the picture. This works because a raycaster paints every column alone.
-- The page is a small piece of TypeScript: it sends keys, mouse and time to the copies.
+- The screen has its own thread too. It is the clock, and it puts the strips together. So a busy page or a busy computer costs almost no frames.
+- The page is a small piece of TypeScript: it only sends keys and mouse.
 - The only light is just behind your eyes. Far things are black.
 - The stairs are dark wood, like in an old private library: open steps, turned balusters and one curved handrail. They wind up around a round shaft, like in a lighthouse. In front of every bookcase they climb exactly one shelf, so all shelves line up and no step covers a book.
 - A randomizer makes the books of every shelf from the address of the shelf. The same address always gives the same books.
@@ -72,9 +73,10 @@ The page is only a screen, a keyboard and a mouse. The game decides everything.
 
 ```
 src/
-  main.ts        The page: opens the copies of the game, sends them keys, mouse and time
-  copy.ts        One copy of the game, in its own thread. The first copy shows the picture
-  messages.ts    What the page and the copies tell each other
+  main.ts        The page: keys, mouse, and the text above the picture
+  screen.ts      The screen, in its own thread: the clock, the copies of the game, the canvas
+  copy.ts        One copy of the game, in its own thread
+  messages.ts    What the page, the screen and the copies tell each other
 game/src/
   page.rs        The other side of src/copy.ts: all functions between TypeScript and the game
   screen.rs      What changed on the screen since the last frame

@@ -23,10 +23,10 @@ The game is a 2.5D raycaster in Rust. The page only sends keys, mouse and time.
 - The page shows a message when the game cannot open or stops
 
 ### Verification
-- `npm test` — PASS (76 tests)
+- `npm test` — PASS (77 tests)
 - `npm run build` — PASS (WebAssembly 47 KB, page 2 KB, both compressed)
-- `npm run test:e2e` — PASS (14 tests)
-- In Chrome on a desktop computer (12 cores, screen with 1920 x 1080 pixels and 143 Hz): 143 frames per second. Without copies, the same game reached 77 to 113.
+- `npm run test:e2e` — PASS (15 tests)
+- In Chrome on a desktop computer (12 cores, screen with 1920 x 1080 pixels and 143 Hz): 144 frames per second, and no picture of 1,698 was late. With all cores busy with other programs: 144 frames per second, and about 1% of the pictures were late. Without copies, the same game reached 77 to 113.
 - 5,000 random pages are the same as in v2
 
 ## v2: First-Person Mode 7 Spiral Staircase

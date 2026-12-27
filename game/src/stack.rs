@@ -1,42 +1,58 @@
 //! The pictures of everything in sight: the walls of the floors, and the wood of the stairs, which is the same on every floor.
 
 use crate::light::Light;
-use crate::shelf::{HIGH, WALL, WALLS, paint_floor};
+use crate::shelf::{HIGH, ROWS, WALL, WALLS, paint_row};
+use crate::tower::LAP_FLOORS;
 use crate::wood::Wood;
 
-/// Floors in sight: the current one, and the same number above and below.
-const FLOORS: i32 = 11;
+/// So many floors are in sight above and below the current one. One lap further are the floors that can come into sight.
+const SIGHT: i32 = 5;
+const FARTHEST: i32 = SIGHT + LAP_FLOORS as i32;
+const FLOORS: i32 = 2 * FARTHEST + 1;
 const FLOOR: usize = WALLS * WALL;
 
 pub struct Stack {
     pub wood: Wood,
-    floors: Vec<Option<i32>>,
+    floors: Vec<Floor>,
     /// Numbers of paints.
     pixels: Vec<u8>,
+}
+
+#[derive(Clone, Default)]
+struct Floor {
+    number: i32,
+    /// Rows that have their paint. The rows of all walls count one after the other.
+    rows: usize,
 }
 
 impl Stack {
     pub fn new(light: &mut Light) -> Self {
         Self {
             wood: Wood::new(light),
-            floors: vec![None; FLOORS as usize],
+            floors: vec![Floor::default(); FLOORS as usize],
             pixels: vec![0; FLOORS as usize * FLOOR],
         }
     }
 
-    /// Paints the floors that came into sight around `floor`.
-    pub fn follow(&mut self, floor: i32, light: &mut Light) {
-        let sight = floor - FLOORS / 2..=floor + FLOORS / 2;
-        let new: Vec<_> = sight
-            .filter(|floor| self.floors[place(*floor)] != Some(*floor))
-            .collect();
-        for floor in new {
-            self.floors[place(floor)] = Some(floor);
-            paint_floor(
-                floor,
-                light,
-                &mut self.pixels[place(floor) * FLOOR..][..FLOOR],
-            );
+    /// Paints everything around `current` that is in sight and has no paint yet. When all of it is there, it paints one row of a
+    /// floor that can come into sight. So a new lap does not have to wait for its books.
+    pub fn follow(&mut self, current: i32, light: &mut Light) {
+        for far in 0..=FARTHEST {
+            for number in [current - far, current + far] {
+                let floor = &mut self.floors[place(number)];
+                if floor.number != number {
+                    *floor = Floor { number, rows: 0 };
+                }
+                while floor.rows < WALLS * ROWS {
+                    let (wall, row) = (floor.rows / ROWS, floor.rows % ROWS);
+                    let pixels = &mut self.pixels[place(number) * FLOOR + wall * WALL..][..WALL];
+                    paint_row(number, wall, row, light, pixels);
+                    floor.rows += 1;
+                    if far > SIGHT {
+                        return;
+                    }
+                }
+            }
         }
     }
 
@@ -72,14 +88,34 @@ mod tests {
             stack.follow(floor, &mut light);
         }
         for floor in 494..=504 {
-            let mut expected = vec![0; FLOOR];
-            paint_floor(floor, &mut light, &mut expected);
             for (wall, x) in [(0, 0), (2, 33), (5, 79)] {
+                let mut expected = vec![0; WALL];
+                for row in 0..ROWS {
+                    paint_row(floor, wall, row, &mut light, &mut expected);
+                }
                 assert!(
-                    stack.column(floor, wall, x) == &expected[(wall * WALL + x * HIGH)..][..HIGH],
+                    stack.column(floor, wall, x) == &expected[x * HIGH..][..HIGH],
                     "floor {floor}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn books_of_the_next_lap_are_there_in_advance() {
+        let mut light = Light::new();
+        let mut stack = Stack::new(&mut light);
+        let rows = |stack: &Stack| stack.floors.iter().map(|floor| floor.rows).sum::<usize>();
+        stack.follow(0, &mut light);
+        for _ in 0..4 * WALLS * ROWS {
+            let before = rows(&stack);
+            stack.follow(0, &mut light);
+            assert!(rows(&stack) <= before + 1);
+        }
+        // one lap up or down: every floor in sight is there
+        for number in -FARTHEST..=FARTHEST {
+            let floor = &stack.floors[place(number)];
+            assert_eq!((floor.number, floor.rows), (number, WALLS * ROWS));
         }
     }
 }

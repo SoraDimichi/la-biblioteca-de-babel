@@ -30,12 +30,12 @@ extern "C" fn inbox() -> *mut u8 {
     INBOX.with_borrow_mut(|inbox| inbox.as_mut_ptr())
 }
 
-/// The name of the control is in the inbox. For names and values see `Game::input`.
+/// The name of the control is in the inbox. For names and values see `Screen::input`.
 #[unsafe(no_mangle)]
 extern "C" fn input(size: usize, value: f64) {
     let inbox = INBOX.with_borrow(|inbox| *inbox);
     let control = str::from_utf8(&inbox[..size]).unwrap_or_default();
-    SCREEN.with_borrow_mut(|screen| screen.game.input(control, value));
+    SCREEN.with_borrow_mut(|screen| screen.input(control, value));
 }
 
 /// This copy of the game paints one part of the picture. Parts count from 0.
@@ -44,11 +44,11 @@ extern "C" fn paint_part(part: usize, parts: usize) {
     SCREEN.with_borrow_mut(|screen| screen.part = [part, parts]);
 }
 
-/// Time is in milliseconds, and the window is in pixels of the screen.
+/// Time is in milliseconds.
 #[unsafe(no_mangle)]
-extern "C" fn frame(time: f64, width: f64, height: f64) {
+extern "C" fn frame(time: f64) {
     SCREEN.with_borrow_mut(|screen| {
-        let frame = screen.frame(time, [width, height]);
+        let frame = screen.frame(time);
         if let Some(html) = frame.overlay {
             overlay(html.as_ptr(), html.len());
         }
