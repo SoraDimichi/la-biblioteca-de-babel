@@ -1,6 +1,8 @@
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  // the same build works in every folder of a server
+  base: "./",
   build: {
     target: "ES2022",
   },
