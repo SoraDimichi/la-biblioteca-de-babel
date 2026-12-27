@@ -1,5 +1,6 @@
 mod address;
 mod game;
+mod lens;
 mod light;
 mod overlay;
 mod pace;

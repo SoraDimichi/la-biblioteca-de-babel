@@ -36,7 +36,8 @@ The game is a raycaster on a flat map. It has no 3D models, no triangles and no 
 - **Map:** a hexagon of walls with a round shaft in the middle. No height is in the map.
 - **One ray for every column of the picture.** The ray goes over the map from near to far. Everything that it meets fills rows of this column.
 - **The spiral is a trick.** The height of the stairs follows from the angle around the middle. When you walk around the shaft, the floor under you rises. Everything repeats with every floor, so one map is enough for a tower without end.
-- **Up and down, the picture slides.** Upright lines always stay upright.
+- **Up and down, the picture slides.** Up to 27 degrees it only slides, and upright lines stay upright.
+- **Further up or down, the picture also tilts.** Upright lines run together, and every ray paints a slanted line in place of a column. This is a trick with the finished lines: the map stays flat, and one ray is still enough for one line. The eyes look up and down as far as 66 degrees. Then the lower edge of the picture shows the place just in front of the feet.
 - **The balusters are flat pictures.** They always face the eyes.
 - **Light:** every paint has a prepared color for 1024 levels of brightness.
 
@@ -44,7 +45,7 @@ The game is a raycaster on a flat map. It has no 3D models, no triangles and no 
 
 The page is only a screen, a keyboard and a mouse. The game is WebAssembly, and it does everything, also every pixel. The page contains no rule of the game.
 
-Several copies of the game play in step. Every copy runs in its own thread. All copies get the same controls and the same frames in the same order, so all of them always have the same state. Every copy paints only its own strip of the picture. This is possible because a raycaster paints every column alone.
+Several copies of the game play in step. Every copy runs in its own thread. All copies get the same controls and the same frames in the same order, so all of them always have the same state. Every copy paints only its own strip of the picture. This is possible because a raycaster paints every column alone. In a tilted picture, a copy paints all lines that cross its strip.
 
 | File | Task |
 |------|------|
@@ -70,7 +71,7 @@ TypeScript and Rust meet in two files: `src/copy.ts` and `game/src/page.rs`.
 
 All pointers and sizes are plain numbers. No code generator and no extra package is necessary.
 
-Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has the rules. `Raycaster` (`game/src/raycaster.rs`) follows a ray and tells a painter what the ray meets. There are two painters: one paints a column of the picture (`picture.rs`), and one finds the aimed book (`sight.rs`). `Screen` (`game/src/screen.rs`) compares the game with the last frame and gives a `Frame`: only the things that changed. Unit tests run all of this without a page.
+Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has the rules. `Raycaster` (`game/src/raycaster.rs`) follows a ray and tells a painter what the ray meets. There are two painters: one paints a column of the picture (`picture.rs`), and one finds the aimed book (`sight.rs`). `Lens` (`game/src/lens.rs`) knows which row of the picture shows which slope. `Screen` (`game/src/screen.rs`) compares the game with the last frame and gives a `Frame`: only the things that changed. Unit tests run all of this without a page.
 
 ## Rules that must stay
 
@@ -83,7 +84,8 @@ Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has 
 
 ## Speed
 
-- Up to 8 copies of the game paint the picture together, one for every processor core. More copies are not faster.
+- Up to 16 copies of the game paint the picture together, one for every processor core. In a normal view 8 are enough. A tilted picture is more work, and there 16 are faster.
+- A line in a tilted picture is at most 1.5 columns wide. It looks the same as lines of 1 column and saves a quarter of the work. Lines of 2 columns have rough edges.
 - A new turn starts at every refresh of the screen, also when the last picture is late. A late picture is still shown, and the next one waits for the next refresh. From then on there is one picture in reserve, until nobody moves. So one short delay costs one refresh and not more.
 - The strips use the same memory again and again. New memory for every strip is 1 GB in a second, and the browser stops the game when it cleans that up.
 - Things come from near to far, and every row of a column gets paint only once. When a column is full, its ray ends.

@@ -10,6 +10,9 @@ use crate::wood;
 const RAIL_HEIGHT: f32 = 1.05;
 const RAIL_TALL: f32 = 0.06;
 const RAIL_HALF: f32 = 0.035;
+/// Eyes that are so close to being above the edge of a step do not see its side. It is thinner than a pixel, and single rays along
+/// the edge would paint scratches.
+const ABOVE: f32 = 0.015;
 
 pub struct Ray {
     pub eye: [f32; 2],
@@ -246,13 +249,15 @@ impl<P: Painter> Walk<'_, P> {
         for n in (first.ceil() as i32..=last.floor() as i32).map(|n| n * turn) {
             let [x, y] = self.map.balusters[n.rem_euclid(LAP_STEPS as i32) as usize];
             let way = [x * RAILING - self.ray.eye[0], y * RAILING - self.ray.eye[1]];
-            let at = dot(way, self.ray.forward);
+            // where the ray is nearest to its middle
+            let size = dot(self.way, self.way);
+            let at = dot(way, self.way) / size;
             self.under_rail(at.clamp(self.at, until));
             let heights = [
                 (n + 1) as f32 * RISE,
                 rail_top((n as f32 + 0.5) * RISE) - RAIL_TALL,
             ];
-            let aside = cross(self.ray.forward, way) - at * self.ray.right;
+            let aside = cross(self.way, way) / size.sqrt();
             self.painter.baluster(at, heights, aside);
         }
         self.under_rail(until);
@@ -265,13 +270,14 @@ impl<P: Painter> Walk<'_, P> {
             let across = (x.hypot(y) - RAILING + RAIL_HALF) / (2.0 * RAIL_HALF);
             self.sloped(at, rail_top(up), wood::on_rail(up, 1.0 + 3.0 * across))
         });
+        // from above, the handrail hides the steps. From below, the steps hide the handrail
         self.painter.floor(start, end);
+        self.stairs(until);
         let [start, end] = [start, end].map(|end| End {
             height: end.height - RAIL_TALL,
             ..end
         });
         self.painter.ceiling(start, end);
-        self.stairs(until);
     }
 
     fn edge(&self, step: i32) -> [f32; 2] {
@@ -281,7 +287,11 @@ impl<P: Painter> Walk<'_, P> {
     /// Distance to the front edge of a step, or infinity when it is behind.
     fn distance_to(&self, step: i32) -> f32 {
         let edge = self.edge(step);
-        let at = -cross(self.ray.eye, edge) / cross(self.way, edge);
+        let aside = cross(self.ray.eye, edge);
+        if self.at == 0.0 && aside.abs() < ABOVE {
+            return 0.0;
+        }
+        let at = -aside / cross(self.way, edge);
         if at > self.at - 1e-4 {
             at.max(self.at)
         } else {
@@ -348,7 +358,8 @@ mod tests {
         Wall,
     }
 
-    /// What is at a point of the tower, from its mathematical definition. A baluster is a flat picture that faces the eyes.
+    /// What is at a point of the tower, from its mathematical definition. A baluster is a flat picture that faces the ray, which goes
+    /// `forward`.
     fn thing_at([x, y]: [f32; 2], height: f32, forward: [f32; 2]) -> Option<Thing> {
         if (0..WALLS)
             .map(outward)
@@ -382,9 +393,17 @@ mod tests {
         let mut random = SeededRandom::new(5);
         let mut number = |from: f32, to: f32| from + random.share() as f32 * (to - from);
         let mut wrong = vec![];
-        for n in 0..3000 {
+        for n in 0..10_000 {
             let eye = keep_inside([number(-5.0, 5.0), number(-5.0, 5.0)]);
-            let right = number(-0.9, 0.9);
+            // eyes above an edge do not see its side
+            let edge = (slope(eye) / RISE).round() / LAP_STEPS as f32 * TAU;
+            if cross(eye, [edge.cos(), edge.sin()]).abs() < ABOVE {
+                continue;
+            }
+            // a tilted picture has rays that go far to the side, and they are steep
+            let [farthest, steepest] = if n % 2 == 0 { [0.9, 1.7] } else { [9.0, 14.0] };
+            let right = number(-farthest, farthest);
+            let long = right.hypot(1.0);
             // half of the rays go along the railing
             let beside = (number(RAILING - 0.1, RAILING + 0.1) / eye[0].hypot(eye[1])).asin();
             let along = (-eye[1]).atan2(-eye[0]) - right.atan();
@@ -403,8 +422,8 @@ mod tests {
                 lamp: eye,
             };
             let height = slope(eye) + 2.1;
-            let rise = number(-1.7, 1.7);
-            let mut eyes = Eyes::new(height, rise);
+            let rise = number(-steepest, steepest);
+            let mut eyes = Eyes::new(height, rise * long);
             raycaster.cast(&ray, &mut eyes);
             let (thing, at) = match (eyes.baluster, eyes.sight.hit) {
                 (Some((at, _)), _) => (Thing::Baluster, at),
@@ -414,28 +433,29 @@ mod tests {
                 _ => panic!("a ray left the tower"),
             };
             // tiny steps along the same line, moved a little
+            let step = 0.002_f32.min(0.01 / rise.abs());
             let slow = |aside: f32, above: f32| {
-                let start = [eye[0] - sin * aside, eye[1] + cos * aside];
-                let way = [cos - sin * right, sin + cos * right];
-                (1..6000)
-                    .map(|n| n as f32 * 0.002)
-                    .find_map(|at| {
-                        let point = [start[0] + way[0] * at, start[1] + way[1] * at];
-                        thing_at(point, height + above + rise * at, ray.forward)
-                            .map(|thing| (thing, at))
+                let way = [cos - sin * right, sin + cos * right].map(|part| part / long);
+                let start = [eye[0] - way[1] * aside, eye[1] + way[0] * aside];
+                (1..(12.0 / step) as i32)
+                    .map(|n| n as f32 * step)
+                    .find_map(|far| {
+                        let point = [start[0] + way[0] * far, start[1] + way[1] * far];
+                        thing_at(point, height + above + rise * far, way).map(|thing| (thing, far))
                     })
                     .expect("a wall is at the end")
             };
-            let is_same = |slow: (Thing, f32)| slow.0 == thing && (slow.1 - at).abs() < 0.03;
+            let is_same = |slow: (Thing, f32)| slow.0 == thing && (slow.1 - at * long).abs() < 0.03;
             // at an edge both sides are right
             let moved = [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5]]
                 .map(|way| way.map(|mm| mm as f32 / 1000.0));
             if !moved
                 .iter()
-                .any(|[aside, above]| is_same(slow(*aside, *above)))
+                .any(|[aside, above]| is_same(slow(*aside, *above * (1.0 + rise.abs()))))
             {
                 wrong.push(format!(
-                    "{n}: {thing:?} at {at}, tiny steps: {:?}",
+                    "{n}: {thing:?} after {}, tiny steps: {:?}",
+                    at * long,
                     slow(0.0, 0.0)
                 ));
             }
@@ -446,6 +466,29 @@ mod tests {
             wrong.len(),
             &wrong[..wrong.len().min(40)]
         );
+    }
+
+    #[test]
+    fn nobody_sees_the_edge_under_the_own_feet() {
+        // a little before and a little behind the edge between step 0 and step 1, along this edge
+        let (sin, cos) = (TAU / LAP_STEPS as f32).sin_cos();
+        for aside in [-0.014, -0.005, -0.0006, 0.0006, 0.005, 0.014] {
+            let eye = [3.4 * cos + aside * sin, 3.4 * sin - aside * cos];
+            for right in (-40..40).map(|n| (n as f32 + 0.5) * 0.001) {
+                let ray = Ray {
+                    eye,
+                    forward: [cos, sin],
+                    right,
+                    lamp: eye,
+                };
+                let mut eyes = Eyes::new(2.4, -9.0);
+                Raycaster::new().cast(&ray, &mut eyes);
+                let Some(Hit::Wood(at, [_, y])) = eyes.sight.hit else {
+                    panic!("no wood")
+                };
+                assert!(at < 0.25 && y >= 1.0, "{aside} {right}: {at} {y}");
+            }
+        }
     }
 
     #[test]

@@ -11,7 +11,7 @@ A 2.5D first-person exploration game inside Jorge Luis Borges' [Library of Babel
 - The map is flat. It has no heights.
 - For every column of the picture, one ray goes over the map. This technique is a raycaster.
 - The spiral is a mathematical trick. The height of the stairs follows from the angle around the shaft, so the floor rises when you walk around.
-- When you look up or down, the picture slides. Upright lines always stay upright.
+- When you look a little up or down, the picture only slides, and upright lines stay upright. When you look further, the flat picture also tilts. The map stays flat, and one ray still paints one line.
 - The balusters of the railing are flat pictures that always face you.
 - There are no 3D models, no triangles, no 3D camera and no WebGL. Rust paints every pixel.
 
@@ -41,14 +41,14 @@ Walk the spiral. Pick a book. Read gibberish — or perhaps find meaning.
 ## Technical
 
 - The game is Rust, compiled to WebAssembly. It has no dependencies.
-- Up to 8 copies of the game play in step, each in its own thread. All copies get the same keys, mouse and time, and every copy paints its own strip of the picture. This works because a raycaster paints every column alone.
+- Up to 16 copies of the game play in step, each in its own thread. All copies get the same keys, mouse and time, and every copy paints its own strip of the picture. This works because a raycaster paints every column alone.
 - The screen has its own thread too. It is the clock, and it puts the strips together. So a busy page or a busy computer costs almost no frames.
 - The page is a small piece of TypeScript: it only sends keys and mouse.
 - The only light is just behind your eyes. Far things are black.
 - The stairs are dark wood, like in an old private library: open steps, turned balusters and one curved handrail. They wind up around a round shaft, like in a lighthouse. In front of every bookcase they climb exactly one shelf, so all shelves line up and no step covers a book.
 - A randomizer makes the books of every shelf from the address of the shelf. The same address always gives the same books.
 - Babel text: 25 symbols (22 letters, space, comma, period), 410 pages in every book
-- The download is about 51 KB. A slow computer gets a picture with larger pixels.
+- The download is about 52 KB. A slow computer gets a picture with larger pixels.
 
 ## Development
 
@@ -85,6 +85,7 @@ game/src/
   tower.rs       The flat map, and the trick that makes the stairs rise
   raycaster.rs   Follows a ray over the map, from near to far
   picture.rs     Paints the columns of the picture
+  lens.rs        Looking up and down: which row of the picture shows which slope
   sight.rs       Finds the book that the eyes point at
   light.rs       Light, and the prepared colors of all paints
   shelf.rs       The book randomizer

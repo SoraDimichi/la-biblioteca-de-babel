@@ -14,14 +14,14 @@ const FARTHEST: f32 = 12.0;
 pub fn aim(map: &Raycaster, view: &View) -> Option<Aim> {
     let mut sight = Sight {
         height: view.height,
-        rise: view.rise,
+        rise: view.rise(),
         hit: None,
     };
     map.cast(&view.ray(0.0), &mut sight);
     let Some(Hit::Wall(point)) = &sight.hit else {
         return None;
     };
-    if point.at * (1.0 + view.rise * view.rise).sqrt() > FARTHEST {
+    if point.at / view.pitch.cos() > FARTHEST {
         return None;
     }
     let floors = (sight.height_at(point.at) - point.bottom()) / FLOOR_HEIGHT;
@@ -67,7 +67,8 @@ impl Sight {
     fn cross(&mut self, [from, to]: [End; 2], is_floor: bool) {
         let [a, b] = [from, to].map(|end| (self.height_at(end.at) - end.height) / FLOOR_HEIGHT);
         if a.floor() != b.floor() && (a > b) == is_floor {
-            let plane = if is_floor { a.floor() } else { b.floor() };
+            // a steep line can meet several copies: the first one counts
+            let plane = if is_floor { a.floor() } else { a.floor() + 1.0 };
             let part = (plane - a) / (b - a);
             let between = |from: f32, to: f32| from + (to - from) * part;
             let spot = [0, 1].map(|n| between(from.spot[n], to.spot[n]));
@@ -160,6 +161,7 @@ impl Painter for Eyes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lens::STEEPEST;
     use crate::random::SeededRandom;
     use crate::shelf::{SHELVES, WALLS, WIDE};
     use crate::tower::{LAP_FLOORS, WALL, climb, keep_inside, outward};
@@ -174,7 +176,7 @@ mod tests {
             place,
             height: eyes,
             forward: way.map(|part| part / far),
-            rise: (height - eyes) / far,
+            pitch: ((height - eyes) / far).atan(),
             floor: 0,
             aim: None,
         }
@@ -207,7 +209,7 @@ mod tests {
                     let up = (3.2 + random.share() as f32 * 6.0) / 16.0;
                     let height = *floor as f32 * FLOOR_HEIGHT + bottom + row as f32 + up;
                     let view = random_view(&mut random, point, height);
-                    view.rise.abs() < 1.2 && aim(&map, &view) == *book
+                    view.pitch.abs() < STEEPEST && aim(&map, &view) == *book
                 })
             };
             assert!((0..3000).any(is_read), "wall {wall}, row {row}, column {x}");
@@ -224,14 +226,14 @@ mod tests {
             let view = random_view(&mut random, [0.0, 0.0], height);
             let mut sight = Sight {
                 height: view.height,
-                rise: view.rise,
+                rise: view.rise(),
                 hit: None,
             };
             map.cast(&view.ray(0.0), &mut sight);
             let Some(Hit::Wall(point)) = sight.hit else {
                 continue;
             };
-            if point.at.hypot(point.at * view.rise) > 12.0 {
+            if point.at.hypot(point.at * view.rise()) > 12.0 {
                 assert!(aim(&map, &view).is_none());
                 far += 1;
             }

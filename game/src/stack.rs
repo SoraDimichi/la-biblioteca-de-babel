@@ -6,7 +6,7 @@ use crate::tower::LAP_FLOORS;
 use crate::wood::Wood;
 
 /// So many floors are in sight above and below the current one. One lap further are the floors that can come into sight.
-const SIGHT: i32 = 5;
+pub const SIGHT: i32 = 5;
 const FARTHEST: i32 = SIGHT + LAP_FLOORS as i32;
 const FLOORS: i32 = 2 * FARTHEST + 1;
 const FLOOR: usize = WALLS * WALL;

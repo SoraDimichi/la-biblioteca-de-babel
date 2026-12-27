@@ -3,8 +3,8 @@ import type { Answer, Control, OpenCopy, OpenScreen, Strip, Turn } from "./messa
 // The screen has its own thread, so a busy page does not cost frames. At every refresh of the screen it gives all copies of the
 // game the same turn. So all of them always play the same game, and every copy paints its own part of the picture.
 
-/** More copies do not make the game faster. */
-const MOST_COPIES = 8;
+/** Half of them are enough, but not when the eyes look down or when other programs are busy. */
+const MOST_COPIES = 16;
 
 /** A copy of the game, and the memory of its strips that are on the screen. */
 type Copy = { worker: Worker; used: ArrayBuffer[] };

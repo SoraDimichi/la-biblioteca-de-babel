@@ -1,5 +1,6 @@
 //! The person who walks over the map: where the feet are and where the eyes look.
 
+use crate::lens::STEEPEST;
 use crate::picture::View;
 use crate::shelf::Aim;
 use crate::tower::{LAP_FLOORS, LAP_HEIGHT, climb, keep_inside};
@@ -7,15 +8,13 @@ use crate::tower::{LAP_FLOORS, LAP_HEIGHT, climb, keep_inside};
 /// Meters per second.
 const SPEED: f32 = 3.5;
 const EYE_HEIGHT: f32 = 2.0;
-/// Up and down, the picture only slides. More than this looks wrong.
-const HIGHEST_RISE: f32 = 1.2;
 
 pub struct Player {
     place: [f32; 2],
     /// The direction of the eyes on the map, in radians.
     yaw: f32,
-    /// How much the middle of the view rises for every meter forward.
-    rise: f32,
+    /// The angle of the eyes, in radians. It is positive when they look up.
+    pitch: f32,
     pub floor: i32,
 }
 
@@ -24,14 +23,14 @@ impl Player {
         Self {
             place: [-3.766, -0.8],
             yaw: 5.89,
-            rise: -0.05,
+            pitch: -0.05,
             floor: 0,
         }
     }
 
     pub fn turn(&mut self, right: f32, up: f32) {
         self.yaw += right;
-        self.rise = (self.rise + up).clamp(-HIGHEST_RISE, HIGHEST_RISE);
+        self.pitch = (self.pitch + up).clamp(-STEEPEST, STEEPEST);
     }
 
     /// `forward` and `right` go from -1 to 1.
@@ -55,7 +54,7 @@ impl Player {
             place: self.place,
             height: climb(self.place) + EYE_HEIGHT,
             forward: [cos, sin],
-            rise: self.rise,
+            pitch: self.pitch,
             floor: self.floor,
             aim,
         }
@@ -128,8 +127,8 @@ mod tests {
     fn eyes_do_not_look_straight_up_or_down() {
         let mut player = Player::new();
         player.turn(0.0, 100.0);
-        assert_eq!(player.view(None).rise, HIGHEST_RISE);
+        assert_eq!(player.view(None).pitch, STEEPEST);
         player.turn(0.0, -100.0);
-        assert_eq!(player.view(None).rise, -HIGHEST_RISE);
+        assert_eq!(player.view(None).pitch, -STEEPEST);
     }
 }
