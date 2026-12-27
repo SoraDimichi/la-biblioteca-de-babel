@@ -20,12 +20,11 @@ The game is quiet, very simple and beautiful. It is fast on every computer.
 |------|------|
 | Light | The only light is 0.3 m behind the eyes. Far things are black. The game shows no lamp and no hand. |
 | Books | They look like a bookshelf made of large pixels. A randomizer makes 35 books for every shelf: width, height, color, shade and label. Two books side by side never have the same color. |
-| Stairs | They wind up like in a lighthouse, all the time and without a flat part. The shaft in the middle is round. From below, the stairs are one smooth slope. A step is 0.2 m high. Two stairs wind around the same shaft, one above the other, so they are steep: one lap goes up two floors. The two stairs never meet. A person walks along every second floor, and reads the books of the other floors from across the shaft. |
+| Stairs | They wind up like in a lighthouse, all the time and without a flat part. The shaft in the middle is round. Every step is one open board, and it is 0.2 m higher than the one before it. Between two steps there is only air. Two stairs wind around the same shaft, one above the other, so they are steep: one lap goes up two floors. The two stairs never meet. A person walks along every second floor, and reads the books of the other floors from across the shaft. |
 | Shelves | All boards are horizontal. They are at the same heights around the whole tower, so no corner shows a break. A shelf is 1 m high. |
 | Stairs and shelves | Every wall has two bookcases side by side. In front of one bookcase the stairs climb exactly one shelf. The wall behind these steps is plain wood. The first shelf with books starts where the steps end. So the stairs never cover a book. |
-| Stone | Everything about the stairs is old, dark stone in large pixels, like in an ancient secret library. The front edge of every step is worn and a little brighter. |
-| Parapet | A solid stone parapet follows the stairs around the shaft in one curve. Its top is 1.14 m above the stairs. |
-| Inscription | Old golden letters wind up the parapet, two beside every bookcase. They are Phoenician letters, the ancestors of ours. That alphabet has 22 letters, like the alphabet of the Library. They say "la biblioteca de babel" from right to left, as the Phoenicians wrote. |
+| Wood of the stairs | Dark walnut in large pixels, like in an old private library. It is darker than the bookcases. The edge of every step is a little brighter. |
+| Railing | A slim handrail in one curve around the shaft, 1.05 m high, with a thin bright line on its top. One turned baluster stands in the middle of every step. |
 | Aimed book | Brighter than the others, with a thin pale frame |
 | Text on the screen | A dot in the middle, the address of the aimed book, and a hint until the mouse is locked |
 | Open book | Two pages on old paper, with page numbers. It covers the full screen, and both pages fit into every window. |
@@ -38,6 +37,7 @@ The game is a raycaster on a flat map. It has no 3D models, no triangles and no 
 - **One ray for every column of the picture.** The ray goes over the map from near to far. Everything that it meets fills rows of this column.
 - **The spiral is a trick.** The height of the stairs follows from the angle around the middle. When you walk around the shaft, the floor under you rises. Everything repeats with every floor, so one map is enough for a tower without end.
 - **Up and down, the picture slides.** Upright lines always stay upright.
+- **The balusters are flat pictures.** They always face the eyes.
 - **Light:** every paint has a prepared color for 1024 levels of brightness.
 
 ## Architecture
@@ -65,7 +65,7 @@ Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has 
 
 1. **The game is 2.5D.** It stays a raycaster on a flat map. 3D models and a 3D camera are not allowed. When a wish looks impossible in 2.5D, find a mathematical trick. A test checks that the page never asks for a 3D context.
 2. **One address is one book.** Floor, wall, shelf and book give the seed of the text and of the look. The text of every page is the same as in the first version of the game. A test compares it with old pages.
-3. **The aimed book is the visible book.** The aim uses the same rays as the picture. The stone hides books. Books more than 12 m away are out of reach. But a person can read every book from some place.
+3. **The aimed book is the visible book.** The aim uses the same rays as the picture. Steps and the handrail hide books. The thin balusters do not. Books more than 12 m away are out of reach. But a person can read every book from some place.
 4. **The feet stay on the steps.** The height of the eyes follows the stairs. The difference to the real step is about half a step or less.
 5. **An open book stops the walk.** While a book is open, the person does not walk and does not turn.
 6. **The stairs cover no book.** The stairs climb exactly one shelf in front of one bookcase, and there is only plain wood behind them.

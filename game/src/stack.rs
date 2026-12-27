@@ -1,15 +1,15 @@
-//! The pictures of everything in sight: the walls of the floors, and the stone, which is the same on every floor.
+//! The pictures of everything in sight: the walls of the floors, and the wood of the stairs, which is the same on every floor.
 
 use crate::light::Light;
 use crate::shelf::{HIGH, WALL, WALLS, paint_floor};
-use crate::stone::Stone;
+use crate::wood::Wood;
 
 /// Floors in sight: the current one, and the same number above and below.
 const FLOORS: i32 = 11;
 const FLOOR: usize = WALLS * WALL;
 
 pub struct Stack {
-    pub stone: Stone,
+    pub wood: Wood,
     floors: Vec<Option<i32>>,
     /// Numbers of paints.
     pixels: Vec<u8>,
@@ -18,7 +18,7 @@ pub struct Stack {
 impl Stack {
     pub fn new(light: &mut Light) -> Self {
         Self {
-            stone: Stone::new(light),
+            wood: Wood::new(light),
             floors: vec![None; FLOORS as usize],
             pixels: vec![0; FLOORS as usize * FLOOR],
         }

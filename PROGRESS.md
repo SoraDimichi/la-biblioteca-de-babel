@@ -9,7 +9,7 @@ The game is a 2.5D raycaster in Rust. The page only shows the picture and sends 
 - **2.5D:** a flat map, one ray for every column of the picture, no 3D models, no graphics card
 - **Spiral:** the height of the stairs follows from the angle around the shaft
 - **New look:** light from behind the eyes, books from a randomizer, curved stairs like in a lighthouse
-- **Stone:** old dark steps, and a parapet with a golden inscription in Phoenician letters
+- **Stairs:** dark wood, open steps, turned balusters and one curved handrail
 - **Shelves:** all boards line up around the tower, and no step covers a book
 - **Rust:** everything is in `game/`, also every pixel
 - **Speed:** a slow computer gets larger pixels, and smaller ones again when it has time
@@ -22,7 +22,7 @@ The game is a 2.5D raycaster in Rust. The page only shows the picture and sends 
 - The page shows a message when the game cannot open or stops
 
 ### Verification
-- `npm test` — PASS (73 tests)
+- `npm test` — PASS (74 tests)
 - `npm run build` — PASS (WebAssembly 47 KB, page 2 KB, both compressed)
 - `npm run test:e2e` — PASS (13 tests)
 - One picture of 1920 x 1080 pixels takes about 6 ms in WebAssembly, on one core of a desktop computer

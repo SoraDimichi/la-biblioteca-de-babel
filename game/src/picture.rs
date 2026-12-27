@@ -1,12 +1,12 @@
 //! Paints the picture, column by column. Things come from near to far. Every thing covers rows that are still open, so every
-//! row gets paint once.
+//! row gets paint once. Only the balusters are thinner than a column: they mix with what is behind them.
 
 use crate::light::Light;
 use crate::raycaster::{End, Painter, Ray, Raycaster, WallPoint};
 use crate::shelf::{Aim, CASES, HIGH, WIDE};
 use crate::stack::Stack;
-use crate::stone;
 use crate::tower::FLOOR_HEIGHT;
+use crate::wood::BALUSTER;
 
 /// From the bottom to the top of the picture, in degrees.
 const FIELD_OF_VIEW: f32 = 58.0;
@@ -14,8 +14,10 @@ const FIELD_OF_VIEW: f32 = 58.0;
 const LAMP: f32 = 0.3;
 /// Pixels of a wall in one meter.
 const FINE: i32 = 16;
-/// Rows between two exact values of the light. In between it goes straight.
-const LIGHT_ROWS: f32 = 16.0;
+/// From the bottom to the top, the picture has this number of exact places and exact values of the light on wood. In between
+/// they go straight.
+const EXACT: f32 = 64.0;
+const PARTS: usize = BALUSTER.len();
 const BLACK: u32 = 0xff00_0000;
 /// The frame around the aimed book: its color, and its width in pixels of the screen.
 const FRAME: u32 = 0xffcc_f0fc;
@@ -59,7 +61,7 @@ pub fn paint(
 ) {
     let half = height as f32 / 2.0;
     let focal = half / (FIELD_OF_VIEW / 2.0).to_radians().tan();
-    let mut open = vec![];
+    let (mut open, mut balusters) = (vec![], vec![]);
     for (x, pixels) in pixels.chunks_exact_mut(height).enumerate() {
         pixels.fill(BLACK);
         open.clear();
@@ -68,14 +70,17 @@ pub fn paint(
         let mut column = Column {
             pixels,
             open: &mut open,
+            balusters: &mut balusters,
             view,
             stack,
             light,
             focal,
             horizon: half + focal * view.rise,
             size: 1.0 + ray.right * ray.right,
+            span: (height as f32 / EXACT).ceil(),
         };
         map.cast(&ray, &mut column);
+        column.paint_balusters();
     }
 }
 
@@ -83,6 +88,7 @@ struct Column<'a> {
     pixels: &'a mut [u32],
     /// Rows without paint, from top to bottom.
     open: &'a mut Vec<[f32; 2]>,
+    balusters: &'a mut Vec<Baluster>,
     view: &'a View,
     stack: &'a Stack,
     light: &'a Light,
@@ -91,6 +97,17 @@ struct Column<'a> {
     horizon: f32,
     /// Length of the ray for a distance of 1 along the view, squared.
     size: f32,
+    /// Rows between two exact values.
+    span: f32,
+}
+
+/// A baluster covers only a share of every pixel, so it waits until everything behind it has its paint.
+struct Baluster {
+    /// From its head to its foot, and the rows of it that are visible.
+    rows: [f32; 2],
+    seen: [f32; 2],
+    at: f32,
+    aside: f32,
 }
 
 impl Column<'_> {
@@ -123,42 +140,36 @@ impl Column<'_> {
 
     /// Closes rows, and paints those that were open.
     fn cover(&mut self, from: f32, to: f32, paint: impl Fn(&mut [u32], f32, f32)) {
-        let mut n = 0;
-        while n < self.open.len() {
+        let mut n = self.open.partition_point(|[_, end]| *end <= from);
+        while n < self.open.len() && self.open[n][0] < to {
             let [start, end] = self.open[n];
             let [from, to] = [from.max(start), to.min(end)];
-            if from >= to {
-                n += 1;
-                continue;
-            }
             paint(self.pixels, from, to);
-            let rest = [[start, from], [to, end]]
-                .into_iter()
-                .filter(|[from, to]| from < to);
-            let count = self.open.len();
-            self.open.splice(n..=n, rest);
-            n += self.open.len() + 1 - count;
+            if to < end {
+                self.open[n][0] = to;
+            } else {
+                self.open.remove(n);
+            }
+            if start < from {
+                self.open.insert(n, [start, from]);
+                n += 1;
+            }
+            n += usize::from(to < end);
         }
     }
 
-    /// Paints rows of stone. `spot` gives the place in the picture of the stone at a row, and `level` gives the light.
-    fn stone(
-        &mut self,
-        from: f32,
-        to: f32,
-        spot: impl Fn(f32) -> [f32; 2],
-        level: impl Fn(f32) -> f32,
-    ) {
-        let (light, stone) = (self.light, &self.stack.stone);
+    /// Paints rows of wood. `exact` gives the place in the picture of the wood and the light at a row.
+    fn wood(&mut self, from: f32, to: f32, exact: impl Fn(f32) -> [f32; 3]) {
+        let (light, wood, span) = (self.light, &self.stack.wood, self.span);
         self.cover(from, to, |pixels, from, to| {
-            let mut from = from;
-            let mut start = level(from);
+            let (mut from, mut start) = (from, exact(from));
             while from < to {
-                let next = (from.floor() + LIGHT_ROWS).min(to);
-                let end = level(next);
-                let step = (end - start) / (next - from);
+                let next = (from.floor() + span).min(to);
+                let end = exact(next);
+                let step = [0, 1, 2].map(|n| (end[n] - start[n]) / (next - from));
                 fill(pixels, from, next, |row| {
-                    light.shade(stone.paint(spot(row)), start + (row - from) * step)
+                    let [x, y, level] = [0, 1, 2].map(|n| start[n] + (row - from) * step[n]);
+                    light.shade(wood.paint([x, y]), level)
                 });
                 (from, start) = (next, end);
             }
@@ -185,25 +196,59 @@ impl Column<'_> {
             let horizon = self.horizon - self.focal * steep;
             let (focal, light) = (self.focal, self.light);
             let [size, lamp] = [self.size, LAMP];
-            let at = |row: f32| (-focal * start / (row - horizon)).clamp(near.at, far.at);
-            let between = |from: [f32; 2], to: [f32; 2]| {
-                let way = [0, 1].map(|n| (to[n] - from[n]) / (far.at - near.at));
-                move |at: f32| [0, 1].map(|n| from[n] + way[n] * (at - near.at))
-            };
-            let (spot, lean) = (between(near.spot, far.spot), between(near.lean, far.lean));
-            self.stone(
-                from,
-                to,
-                |row| spot(at(row)),
-                |row| {
-                    let at = at(row);
-                    let height = start + steep * at;
-                    let lean = lean(at);
-                    let far = at * at * size + 2.0 * lamp * at + lamp * lamp + height * height;
-                    light.level(far, (lean[0] + height * lean[1]).abs())
-                },
-            );
+            self.wood(from, to, |row| {
+                let at = (-focal * start / (row - horizon)).clamp(near.at, far.at);
+                let part = (at - near.at) / (far.at - near.at);
+                let between =
+                    |a: [f32; 2], b: [f32; 2]| [0, 1].map(|n| a[n] + (b[n] - a[n]) * part);
+                let ([x, y], lean) = (between(near.spot, far.spot), between(near.lean, far.lean));
+                let height = start + steep * at;
+                let far = at * at * size + 2.0 * lamp * at + lamp * lamp + height * height;
+                [x, y, light.level(far, (lean[0] + height * lean[1]).abs())]
+            });
         }
+    }
+
+    fn paint_balusters(self) {
+        let (light, paints) = (self.light, self.stack.wood.baluster);
+        for baluster in self.balusters.iter().rev() {
+            let Baluster {
+                rows: [head, foot],
+                seen,
+                at,
+                aside,
+            } = *baluster;
+            let (pixel, far) = (at / self.focal, self.far(at));
+            // the parts change between two rows, so nothing shines through there
+            let border = |n: usize| match n {
+                0 => foot,
+                PARTS => head,
+                _ => (foot + (head - foot) * n as f32 / PARTS as f32).round(),
+            };
+            for (n, wide) in BALUSTER.into_iter().enumerate() {
+                let [from, to] = [border(n + 1).max(seen[0]), border(n).min(seen[1])];
+                let share = |left: f32, right: f32| {
+                    (right.min(pixel / 2.0) - left.max(-pixel / 2.0)).max(0.0) / pixel
+                };
+                let shares = [share(aside - wide, aside), share(aside, aside + wide)];
+                if from >= to || shares == [0.0; 2] {
+                    continue;
+                }
+                let height = (self.horizon - (from + to) / 2.0) * pixel;
+                let level = light.level(far + height * height, far.sqrt());
+                let colors = paints.map(|paint| light.shade(paint, level));
+                let pixels = &mut self.pixels[from as usize..to.ceil() as usize];
+                for (row, pixel) in (from as usize..).zip(pixels) {
+                    let rows = to.min(row as f32 + 1.0) - from.max(row as f32);
+                    let [left, right] = shares.map(|share| share * rows);
+                    *pixel = BLACK
+                        | (part(*pixel, 1.0 - left - right)
+                            + part(colors[0], left)
+                            + part(colors[1], right));
+                }
+            }
+        }
+        self.balusters.clear();
     }
 
     /// The pale frame around the aimed book, when this column goes through it. `book` has the rows of the book, from top to bottom.
@@ -228,15 +273,31 @@ impl Column<'_> {
 }
 
 impl Painter for Column<'_> {
-    fn face(&mut self, at: f32, [low, high]: [f32; 2], plane: f32, [x, y]: [f32; 2]) {
+    fn baluster(&mut self, at: f32, [low, high]: [f32; 2], aside: f32) {
+        for eyes in self.copies([at, at], low, high) {
+            let rows = [high, low].map(|height| self.row(height + eyes, at));
+            let seen = self
+                .open
+                .iter()
+                .map(|[start, end]| [rows[0].max(*start), rows[1].min(*end)])
+                .filter(|[from, to]| from < to);
+            self.balusters.extend(seen.map(|seen| Baluster {
+                rows,
+                seen,
+                at,
+                aside,
+            }));
+        }
+    }
+
+    fn face(&mut self, at: f32, [low, high]: [f32; 2], plane: f32, spot: [f32; 2]) {
         for eyes in self.copies([at, at], low, high) {
             let [from, to] = [high, low].map(|height| self.row(height + eyes, at));
             let [horizon, tall, map] = [self.horizon, at / self.focal, self.far(at)];
             let light = self.light;
-            let height = |row: f32| (horizon - row) * tall;
-            let spot = |row: f32| [x, y + (height(row) - low - eyes) * stone::FINE];
-            self.stone(from, to, spot, |row| {
-                light.level(map + height(row).powi(2), plane)
+            self.wood(from, to, |row| {
+                let far = map + ((horizon - row) * tall).powi(2);
+                [spot[0], spot[1], light.level(far, plane)]
             });
         }
     }
@@ -368,7 +429,7 @@ fn part(color: u32, share: f32) -> u32 {
 mod tests {
     use super::*;
     use crate::random::SeededRandom;
-    use crate::sight::{Hit, Sight, aim};
+    use crate::sight::{Eyes, Hit, Sight, aim};
     use crate::tower::{climb, keep_inside};
     use std::f32::consts::TAU;
 
@@ -392,9 +453,9 @@ mod tests {
         const SIZE: [usize; 2] = [160, 90];
         let (map, mut light) = (Raycaster::new(), Light::new());
         let mut stack = Stack::new(&mut light);
-        let stones = light.number([0; 3], 0.0);
+        let woods = light.number([0; 3], 0.0);
         stack.follow(0, &mut light);
-        let light = Light::by_stone(stones);
+        let light = Light::by_wood(woods);
         let mut random = SeededRandom::new(8);
         let focal = 45.0 / 29_f32.to_radians().tan();
         let mut wrong = vec![];
@@ -404,30 +465,35 @@ mod tests {
             paint(&mut pixels, SIZE, &view, &map, &stack, &light);
             for (place, pixel) in pixels.iter().enumerate() {
                 let (x, y) = (place / 90, place % 90);
-                let gray = |part: f32| {
-                    let up = (45.0 - y as f32 - part) / focal;
-                    let mut sight = Sight {
-                        height: view.height,
-                        rise: view.rise + up,
-                        hit: None,
-                    };
-                    map.cast(&view.ray((x as f32 - 79.5) / focal), &mut sight);
-                    let paint = match sight.hit {
-                        Some(Hit::Stone(_, spot)) => stack.stone.paint(spot),
-                        _ => stones,
+                let gray = |right: f32, down: f32| {
+                    let up = (45.0 - y as f32 - down) / focal;
+                    let mut eyes = Eyes::new(view.height, view.rise + up);
+                    map.cast(&view.ray((x as f32 - 80.0 + right) / focal), &mut eyes);
+                    let paint = match (eyes.baluster, eyes.sight.hit) {
+                        (Some((_, side)), _) => stack.wood.baluster[side],
+                        (_, Some(Hit::Wood(_, spot))) => stack.wood.paint(spot),
+                        _ => woods,
                     };
                     light.shade(paint, 0.0) & 255
                 };
                 let shown = pixel & 255;
-                // a pixel can mix several paints: more lines find all of them
-                let is_between = |lines: u32| {
-                    let grays: Vec<_> = (0..lines)
-                        .map(|line| gray((line as f32 + 0.5) / lines as f32))
-                        .collect();
-                    grays.iter().any(|gray| *gray <= shown + 4)
-                        && grays.iter().any(|gray| *gray + 4 >= shown)
+                // A pixel can mix several paints: more lines find all of them. Two balusters in one pixel are less exact.
+                let is_between = |[wide, high, close]: [u32; 3]| {
+                    let part = |n: u32, of: u32| (n as f32 + 0.5) / of as f32;
+                    let (mut is_above, mut is_below) = (false, false);
+                    (0..wide * high).any(|n| {
+                        // not in order: neighbours often show the same
+                        let n = n * 389 % (wide * high);
+                        let gray = gray(part(n % wide, wide), part(n / wide, high));
+                        is_above |= shown + close >= gray;
+                        is_below |= shown <= gray + close;
+                        is_above && is_below
+                    })
                 };
-                if ![1, 3, 60].into_iter().any(is_between) {
+                if ![[1, 1, 4], [1, 3, 4], [1, 60, 4], [30, 30, 20]]
+                    .into_iter()
+                    .any(is_between)
+                {
                     wrong.push(format!("view {n}, column {x}, row {y}: {shown}"));
                 }
             }

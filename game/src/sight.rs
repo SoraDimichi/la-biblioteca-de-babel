@@ -3,13 +3,14 @@
 use crate::picture::View;
 use crate::raycaster::{End, Painter, Raycaster, WallPoint};
 use crate::shelf::{Aim, book_at};
-use crate::stone::FINE;
 use crate::tower::FLOOR_HEIGHT;
+#[cfg(test)]
+use crate::wood::BALUSTER;
 
 /// Eyes read no books that are further away.
 const FARTHEST: f32 = 12.0;
 
-/// The book in the middle of the view. The stone hides books.
+/// The book in the middle of the view. The steps and the handrail hide books. The thin balusters do not.
 pub fn aim(map: &Raycaster, view: &View) -> Option<Aim> {
     let mut sight = Sight {
         height: view.height,
@@ -39,8 +40,8 @@ pub fn aim(map: &Raycaster, view: &View) -> Option<Aim> {
 )]
 pub enum Hit {
     Wall(WallPoint),
-    /// The distance, and the place in the picture of the stone.
-    Stone(f32, [f32; 2]),
+    /// The distance, and the place in the picture of the wood.
+    Wood(f32, [f32; 2]),
 }
 
 /// One line that rises by `rise` for every meter forward.
@@ -57,7 +58,7 @@ impl Sight {
 
     fn meet(&mut self, at: f32, spot: [f32; 2]) {
         if self.hit.is_none() {
-            self.hit = Some(Hit::Stone(at, spot));
+            self.hit = Some(Hit::Wood(at, spot));
         }
     }
 
@@ -76,10 +77,9 @@ impl Sight {
 }
 
 impl Painter for Sight {
-    fn face(&mut self, at: f32, [low, high]: [f32; 2], _plane: f32, [x, y]: [f32; 2]) {
-        let above = (self.height_at(at) - low).rem_euclid(FLOOR_HEIGHT);
-        if above < high - low {
-            self.meet(at, [x, y + above * FINE]);
+    fn face(&mut self, at: f32, [low, high]: [f32; 2], _plane: f32, spot: [f32; 2]) {
+        if (self.height_at(at) - low).rem_euclid(FLOOR_HEIGHT) < high - low {
+            self.meet(at, spot);
         }
     }
 
@@ -91,6 +91,8 @@ impl Painter for Sight {
         self.cross([from, to], false);
     }
 
+    fn baluster(&mut self, _at: f32, _heights: [f32; 2], _aside: f32) {}
+
     fn wall(&mut self, point: WallPoint) {
         if self.hit.is_none() {
             self.hit = Some(Hit::Wall(point));
@@ -99,6 +101,59 @@ impl Painter for Sight {
 
     fn is_done(&self) -> bool {
         self.hit.is_some()
+    }
+}
+
+/// A line of sight for tests. It sees the balusters too.
+#[cfg(test)]
+pub struct Eyes {
+    pub sight: Sight,
+    /// The distance to a baluster that hides everything else, and its half: left or right.
+    pub baluster: Option<(f32, usize)>,
+}
+
+#[cfg(test)]
+impl Eyes {
+    pub fn new(height: f32, rise: f32) -> Self {
+        Self {
+            sight: Sight {
+                height,
+                rise,
+                hit: None,
+            },
+            baluster: None,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Painter for Eyes {
+    fn face(&mut self, at: f32, heights: [f32; 2], plane: f32, spot: [f32; 2]) {
+        self.sight.face(at, heights, plane, spot);
+    }
+
+    fn floor(&mut self, from: End, to: End) {
+        self.sight.floor(from, to);
+    }
+
+    fn ceiling(&mut self, from: End, to: End) {
+        self.sight.ceiling(from, to);
+    }
+
+    fn baluster(&mut self, at: f32, [low, high]: [f32; 2], aside: f32) {
+        let part = (self.sight.height_at(at) - low).rem_euclid(FLOOR_HEIGHT) / (high - low);
+        let wide = BALUSTER.get((part * BALUSTER.len() as f32) as usize);
+        if !self.is_done() && wide.is_some_and(|wide| aside.abs() < *wide) {
+            self.baluster = Some((at, usize::from(aside < 0.0)));
+        }
+    }
+
+    fn wall(&mut self, point: WallPoint) {
+        self.sight.wall(point);
+    }
+
+    fn is_done(&self) -> bool {
+        self.sight.is_done() || self.baluster.is_some()
     }
 }
 

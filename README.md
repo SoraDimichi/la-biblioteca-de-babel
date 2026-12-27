@@ -12,6 +12,7 @@ A 2.5D first-person exploration game inside Jorge Luis Borges' [Library of Babel
 - For every column of the picture, one ray goes over the map. This technique is a raycaster.
 - The spiral is a mathematical trick. The height of the stairs follows from the angle around the shaft, so the floor rises when you walk around.
 - When you look up or down, the picture slides. Upright lines always stay upright.
+- The balusters of the railing are flat pictures that always face you.
 - There are no 3D models, no triangles, no 3D camera and no WebGL. Rust paints every pixel.
 
 Do not add real 3D to this project. When something looks impossible in 2.5D, find a mathematical trick. A test checks that the page never asks for a 3D context.
@@ -42,8 +43,7 @@ Walk the spiral. Pick a book. Read gibberish — or perhaps find meaning.
 - The game is Rust, compiled to WebAssembly. It has no dependencies.
 - The page is one TypeScript file: it sends keys, mouse and time to the game, and shows the picture.
 - The only light is just behind your eyes. Far things are black.
-- The stairs are old dark stone. They wind up around a round shaft, like in a lighthouse. In front of every bookcase they climb exactly one shelf, so all shelves line up and no step covers a book.
-- A golden inscription in Phoenician letters winds up the stone parapet. That alphabet has 22 letters, like the alphabet of the Library.
+- The stairs are dark wood, like in an old private library: open steps, turned balusters and one curved handrail. They wind up around a round shaft, like in a lighthouse. In front of every bookcase they climb exactly one shelf, so all shelves line up and no step covers a book.
 - A randomizer makes the books of every shelf from the address of the shelf. The same address always gives the same books.
 - Babel text: 25 symbols (22 letters, space, comma, period), 410 pages in every book
 - The download is about 49 KB. A slow computer gets a picture with larger pixels.
@@ -82,7 +82,7 @@ game/src/
   sight.rs       Finds the book that the eyes point at
   light.rs       Light, and the prepared colors of all paints
   shelf.rs       The book randomizer
-  stone.rs       The stone of the stairs, and the inscription
+  wood.rs        The wood of the stairs, and the shape of a baluster
   stack.rs       Pictures of the books on all floors in sight
   text.rs        Text of every page
   address.rs     Address of a book, and its seed

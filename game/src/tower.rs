@@ -17,15 +17,13 @@ pub const LAP_HEIGHT: f32 = (WALLS * CASES) as f32;
 /// There are 5 steps in front of one bookcase.
 pub const LAP_STEPS: usize = WALLS * CASES * 5;
 pub const RISE: f32 = LAP_HEIGHT / LAP_STEPS as f32;
-/// The stairs are this much thicker than a step is high.
-pub const SLAB: f32 = 0.06;
+/// A step is one board. It is this thick: one pixel.
+pub const BOARD: f32 = 1.0 / 16.0;
 
-/// From the middle of the tower to a wall, and to the round edge of the shaft.
+/// From the middle of the tower to a wall, to the round edge of the shaft, and to the railing.
 pub const WALL: f32 = 4.330_127;
 pub const SHAFT: f32 = WALL - 1.8;
-/// A stone parapet stands at the shaft. This is its other side, and its height above the slope.
-pub const PARAPET: f32 = SHAFT + 0.14;
-pub const PARAPET_HEIGHT: f32 = 1.14;
+pub const RAILING: f32 = SHAFT + 0.06;
 
 /// The height of the slope under the stairs at a place, from 0 to the height of a lap.
 pub fn slope([x, y]: [f32; 2]) -> f32 {
@@ -43,7 +41,7 @@ pub fn outward(wall: usize) -> [f32; 2] {
     [cos, sin]
 }
 
-/// The nearest place on the stairs, away from the walls and from the parapet.
+/// The nearest place on the stairs, away from the walls and from the railing.
 pub fn keep_inside(place: [f32; 2]) -> [f32; 2] {
     let [x, y] = (0..WALLS).map(outward).fold(place, |[x, y], [ox, oy]| {
         let too_far = (x * ox + y * oy - (WALL - 0.4)).max(0.0);

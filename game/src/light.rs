@@ -132,9 +132,9 @@ mod tests {
             }
         }
 
-        /// The paints of the stone are different grays, and everything else is almost white.
-        pub fn by_stone(stones: u8) -> Self {
-            let color = |paint: u32| (paint.min(stones.into()) * 15 * 0x01_0101) | 0xff00_0000;
+        /// The paints of the wood are different grays, and everything else is almost white.
+        pub fn by_wood(woods: u8) -> Self {
+            let color = |paint: u32| (paint.min(woods.into()) * 15 * 0x01_0101) | 0xff00_0000;
             Self {
                 colors: (0..256)
                     .flat_map(|paint| vec![color(paint); LEVELS])
