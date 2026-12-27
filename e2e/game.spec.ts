@@ -108,15 +108,25 @@ test.describe("Library of Babel", () => {
     });
 
     test("the mouse turns the eyes from the first click until it is free again", async ({ page }) => {
-      const before = await readAddress(page);
+      const address = page.locator(".address");
+      const [first = ""] = await readAddress(page);
       await page.mouse.move(200, 300);
       await page.mouse.click(200, 300);
       await expect(page.locator(".hint")).toHaveCount(0);
-      expect(await readAddress(page)).toEqual(before);
-      await page.mouse.move(500, 300);
-      await expect.poll(() => readAddress(page)).not.toEqual(before);
+      expect(await readAddress(page)).toEqual([first]);
+      expect(first).toContain("Floor -1 · Wall 5");
+      // wall 0 is to the right of wall 5, and floor 0 is above floor -1
+      await page.mouse.move(400, 300);
+      await expect(address).toContainText("Wall 0");
+      await page.mouse.move(200, 300);
+      await expect(address).toHaveText(first);
+      await page.mouse.move(200, 100);
+      await expect(address).toContainText("Floor 0 · Wall 5");
       await page.evaluate(() => document.exitPointerLock());
       await expect(page.locator(".hint")).toBeVisible();
+      const [last = ""] = await readAddress(page);
+      await page.mouse.move(400, 300);
+      await expect(address).toHaveText(last);
     });
 
     test("the aimed book has a frame, on this floor and on another one", async ({ page }) => {
@@ -194,6 +204,10 @@ test.describe("Library of Babel", () => {
         throw new Error("the card is on fire");
       };
     });
+    await expect(page.locator("main")).toContainText("the card is on fire");
+    // later errors do not hide the reason
+    await page.mouse.move(300, 300);
+    await page.keyboard.press("KeyW");
     await expect(page.locator("main")).toContainText("the card is on fire");
   });
 });

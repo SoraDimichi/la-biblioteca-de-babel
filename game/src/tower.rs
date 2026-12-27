@@ -70,23 +70,32 @@ pub fn mesh() -> Vec<Vertex> {
         .collect()
 }
 
-fn bookcase(n: usize) -> [Vertex; 6] {
+/// A bookcase has one piece for every shelf. So it shares all corners with its neighbours, and no open pixel is between them.
+fn bookcase(n: usize) -> Vec<Vertex> {
     let [left, right] = [n, n + 1].map(|n| n as f64 / (WALLS * CASES) as f64);
     let [from, to] = [n % CASES, n % CASES + 1].map(|n| n as f64 / CASES as f64);
-    let [low, high] = [n as f64, n as f64 + FLOOR_HEIGHT];
-    let corners = [
-        (left, low, from, 0.0),
-        (right, low, to, 0.0),
-        (right, high, to, 1.0),
-        (left, high, from, 1.0),
-    ];
-    quad(corners.map(|(turn, z, u, v)| vertex(n / CASES, ring(WALL, turn, z), [u, v])))
+    let piece = |row: usize| {
+        let corners = [
+            (left, from, row),
+            (right, to, row),
+            (right, to, row + 1),
+            (left, from, row + 1),
+        ];
+        quad(corners.map(|(turn, u, row)| {
+            vertex(
+                n / CASES,
+                ring(WALL, turn, (n + row) as f64),
+                [u, row as f64 / ROWS as f64],
+            )
+        }))
+    };
+    (0..ROWS).flat_map(piece).collect()
 }
 
 fn step(n: usize) -> Vec<Vertex> {
     let [start, end] = [n, n + 1].map(|n| n as f64 / LAP_STEPS as f64);
-    let top = (n + 1) as f64 * RISE;
-    let bottom = top - RISE - SLAB;
+    // the same numbers as in the steps before and after, so that no open pixels are between them
+    let [before, low, top] = [-1.0, 0.0, 1.0].map(|by| (n as f64 + by) * RISE);
     let depth = |side| distance(ring(side, start, top), ring(side, end, top));
     let tread = [
         (SHAFT, start, 0.0),
@@ -94,30 +103,18 @@ fn step(n: usize) -> Vec<Vertex> {
         (WALL, end, depth(WALL)),
         (SHAFT, end, depth(SHAFT)),
     ];
+    let edge = |z: f64| [ring(SHAFT, start, z), ring(WALL, start, z)];
+    let side = |z: f64| [ring(SHAFT, start, z), ring(SHAFT, end, z)];
+    let face = |surface, [a, b]: [[f64; 3]; 2], [c, d]: [[f64; 3]; 2]| plain(surface, [a, b, d, c]);
     [
         quad(tread.map(|(side, turn, depth)| vertex(STEP, ring(side, turn, top), [0.0, depth]))),
         plain(
             UNDERSIDE,
-            tread.map(|(side, turn, _)| ring(side, turn, bottom)),
+            tread.map(|(side, turn, _)| ring(side, turn, low - SLAB)),
         ),
-        upright(
-            FRONT,
-            ring(SHAFT, start, top - RISE),
-            ring(WALL, start, top - RISE),
-            RISE,
-        ),
-        upright(
-            UNDERSIDE,
-            ring(SHAFT, start, bottom - RISE),
-            ring(WALL, start, bottom - RISE),
-            RISE,
-        ),
-        upright(
-            FRONT,
-            ring(SHAFT, start, bottom),
-            ring(SHAFT, end, bottom),
-            top - bottom,
-        ),
+        face(FRONT, edge(low), edge(top)),
+        face(UNDERSIDE, edge(before - SLAB), edge(low - SLAB)),
+        face(FRONT, side(low - SLAB), side(top)),
     ]
     .concat()
 }
@@ -210,8 +207,9 @@ fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 /// A point of a hexagon. `side` is the distance from the middle to its sides, and `turn` is a share of a lap.
 fn ring(side: f64, turn: f64, z: f64) -> [f64; 3] {
-    let (sin, cos) = (turn * TAU).sin_cos();
-    let reach = side / ((turn * TAU).rem_euclid(FRAC_PI_3) - FRAC_PI_6).cos();
+    let angle = turn.fract() * TAU;
+    let (sin, cos) = angle.sin_cos();
+    let reach = side / (angle.rem_euclid(FRAC_PI_3) - FRAC_PI_6).cos();
     [cos * reach, sin * reach, z]
 }
 
@@ -366,8 +364,43 @@ mod tests {
             .iter()
             .filter(|corner| corner.surface < STEP as f32)
             .collect();
-        assert_eq!(walls.len(), WALLS * CASES * 6);
+        assert_eq!(walls.len(), WALLS * CASES * ROWS * 6);
         assert!(walls.iter().all(|corner| corner.place[2].fract() == 0.0));
+    }
+
+    /// A corner in the middle of another edge leaves open pixels between two bookcases.
+    #[test]
+    fn bookcases_share_all_corners_with_their_neighbours() {
+        let mesh = mesh();
+        let (triangles, _) = mesh.as_chunks::<3>();
+        let upright_edges = |floor: i32| {
+            let walls = triangles
+                .iter()
+                .filter(|corners| corners[0].surface < STEP as f32);
+            let edges = walls.flat_map(|[a, b, c]| {
+                [[a, b], [b, c], [c, a]].map(|edge| edge.map(|corner| corner.place))
+            });
+            let upright = edges.filter(|[a, b]| a[..2] == b[..2]);
+            let up = floor as f32 * FLOOR_HEIGHT as f32;
+            upright
+                .map(move |[a, b]| {
+                    format!(
+                        "{:?} {} {}",
+                        &a[..2],
+                        a[2].min(b[2]) + up,
+                        a[2].max(b[2]) + up
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let all: Vec<_> = (-2..=2).flat_map(upright_edges).collect();
+        for edge in upright_edges(0) {
+            assert_eq!(
+                all.iter().filter(|other| **other == edge).count(),
+                2,
+                "{edge}"
+            );
+        }
     }
 
     #[test]

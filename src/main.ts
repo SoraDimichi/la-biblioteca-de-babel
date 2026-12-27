@@ -15,9 +15,11 @@ type Game = {
 const canvas = document.createElement("canvas");
 const overlay = document.createElement("main");
 document.body.append(canvas, overlay);
-window.addEventListener("error", (event) => {
+// only the first error: it is the reason for all others
+const close = (event: ErrorEvent) => {
   overlay.textContent = `The library is closed. ${event.message}`;
-});
+};
+window.addEventListener("error", close, { once: true });
 
 /** Everything that the game can ask the page to do. */
 function createPage(gl: WebGL2RenderingContext, bytes: (at: number, size: number) => Uint8Array) {

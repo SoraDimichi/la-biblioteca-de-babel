@@ -19,7 +19,7 @@ The logic of the game is now Rust. The page only shows the picture and sends key
 - The page shows a message when the game cannot open or stops
 
 ### Verification
-- `npm test` — PASS (68 tests)
+- `npm test` — PASS (69 tests)
 - `npm run build` — PASS (WebAssembly 35 KB, page 3 KB, both compressed)
 - `npm run test:e2e` — PASS (11 tests)
 - 5,000 random pages are the same as in v2

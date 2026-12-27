@@ -20,7 +20,7 @@ The game is quiet, very simple and beautiful. It is fast on every computer.
 |------|------|
 | Light | The only light is 0.3 m behind the eyes. Far things are black. The game shows no lamp and no hand. |
 | Books | They look like a bookshelf made of large pixels. A randomizer makes 35 books for every shelf: width, height, color, shade and label. Two books side by side never have the same color. |
-| Stairs | They climb all the time. There is no flat part. A step is 0.2 m high. Two stairs wind around the same shaft, one above the other, so they are steep: one lap goes up two floors. |
+| Stairs | They climb all the time. There is no flat part. A step is 0.2 m high. Two stairs wind around the same shaft, one above the other, so they are steep: one lap goes up two floors. The two stairs never meet. A person walks along every second floor, and reads the books of the other floors from across the shaft. |
 | Shelves | All boards are horizontal. They are at the same heights around the whole tower, so no corner shows a break. A shelf is 1 m high. |
 | Stairs and shelves | Every wall has two bookcases side by side. In front of one bookcase the stairs climb exactly one shelf. The wall behind these steps is plain wood. The first shelf with books starts where the steps end. So the stairs never cover a book. |
 | Railing | Wood and iron, 1.05 m high, along the shaft |
@@ -57,7 +57,7 @@ Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has 
 ## Rules that must stay
 
 1. **One address is one book.** Floor, wall, shelf and book give the seed of the text and of the look. The text of every page is the same as in the first version of the game. A test compares it with old pages.
-2. **The aimed book is the visible book.** The game sends a ray from the eyes through the same triangles that it draws. Platforms and stairs hide books. The thin railing does not. Books more than 12 m away are out of reach.
+2. **The aimed book is the visible book.** The game sends a ray from the eyes through the same triangles that it draws. Steps hide books. The thin railing does not. Books more than 12 m away are out of reach.
 3. **The feet stay on the steps.** The height of the eyes follows the stairs. The difference to the real step is about half a step or less.
 4. **An open book stops the walk.** While a book is open, the person does not walk and does not turn.
 5. **The stairs cover no book.** The stairs climb exactly one shelf in front of one bookcase, and there is only plain wood behind them.
@@ -65,7 +65,7 @@ Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has 
 ## Speed
 
 - The game draws 21 floors: the current floor, 10 above and 10 below. More floors do not change the picture, because they are black.
-- One lap repaints only the pictures of the two new floors.
+- When the floor changes, the game paints only the books of the floors that came into sight.
 - The game measures the frames of every second. When a normal frame takes more than 24 ms, it draws fewer pixels. After some good seconds it tries more pixels again. When fewer pixels do not help, it goes back to the full picture.
 
 ## Tests

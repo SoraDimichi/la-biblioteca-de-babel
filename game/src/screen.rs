@@ -69,6 +69,7 @@ impl Screen {
 mod tests {
     use super::*;
     use crate::shelf::{WALL_BYTES, WALLS, paint_floor};
+    use crate::stack::place;
     use crate::tower::LAP_FLOORS;
 
     const WINDOW: [f64; 2] = [800.0, 600.0];
@@ -159,12 +160,15 @@ mod tests {
             time += 50.0;
             keep(screen.frame(time, WINDOW, 1.0));
         }
-        // the card must have the picture of the wall next to the person, at the place that the shaders use
-        let floor = screen.game.player.floor;
-        let mut expected = vec![0; WALLS * WALL_BYTES];
-        paint_floor(floor, &mut expected);
-        let base = screen.frame(time + 16.0, WINDOW, 1.0).view.unwrap().base as usize;
-        assert!(shown_pictures[base * WALLS * WALL_BYTES..][..expected.len()] == expected);
+        // the first frame had the floors from -10 to 10
+        for floor in [11, 12] {
+            let mut expected = vec![0; WALLS * WALL_BYTES];
+            paint_floor(floor, &mut expected);
+            assert!(
+                shown_pictures[place(floor) * WALLS * WALL_BYTES..][..expected.len()] == expected,
+                "floor {floor}"
+            );
+        }
     }
 
     #[test]
