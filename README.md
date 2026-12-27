@@ -17,50 +17,64 @@ Walk the spiral. Pick a book. Read gibberish — or perhaps find meaning.
 
 | Key | Action |
 |-----|--------|
-| **WASD** | Move / strafe |
-| **Mouse** | Look around |
-| **Click** | Select a book |
-| **A / D** | Flip pages (while reading) |
-| **Escape** | Close book |
-| **F3** | Performance monitor |
+| **Click** | Lock the mouse, then open the book in the middle of the screen |
+| **Mouse**, **left / right arrow** | Look around |
+| **W / S**, **up / down arrow** | Walk |
+| **A / D** | Step to the side. In an open book: flip pages |
+| **Space** | Close the book |
+| **Escape** | Free the mouse |
+| **F3** | Show the speed |
 
 ## Technical
 
-- 2.5D raycaster with ray-segment intersection against hexagonal walls
-- Infinite vertical floors rendered per ray column
-- Deterministic procedural generation via seeded xoshiro128** PRNG
-- Babel text: 25 symbols (22 letters + space + comma + period), 410 pages per book
-- Pure Canvas2D, zero dependencies, ~13KB bundle
-- Adaptive resolution with half-res rendering for performance
+- The game is Rust, compiled to WebAssembly. It has no dependencies.
+- The page is one TypeScript file. It sends keys, mouse and time to the game, and it draws with WebGL 2.
+- The only light is just behind your eyes. Far things are black.
+- A randomizer makes the books of every shelf from the address of the shelf. The same address always gives the same books.
+- Babel text: 25 symbols (22 letters, space, comma, period), 410 pages in every book
+- The download is about 37 KB. A slow computer gets a picture with fewer pixels.
 
 ## Development
 
+You need Node.js 22 and the latest stable Rust.
+
 ```bash
+rustup toolchain install stable --target wasm32-unknown-unknown   # latest Rust, with WebAssembly
 npm install
-npm run dev        # dev server
-npm run build      # production build
-npm test           # unit tests
+npm run dev        # builds the WebAssembly, then starts the dev server
+npm run build      # production build in dist/
+npm test           # unit tests of the game, in Rust
+npm run test:e2e   # browser tests, in Docker
 ```
+
+After a change in `game/`, run `npm run wasm`. The dev server loads the new file.
+
+GitHub Actions compiles the WebAssembly. Every push to `main` puts the game with its WebAssembly on GitHub Pages. The repository contains no compiled file.
 
 ## Architecture
 
+The page is only a screen, a keyboard and a mouse. The game decides everything.
+
 ```
-src/
-  main.ts                  — Entry, game loop, canvas scaling
-  game.ts                  — Game coordinator
-  config.ts                — Constants
-  rendering/renderer.ts    — Raycaster: hex walls, multi-floor, bookshelves
-  systems/input.ts         — Pointer lock, keyboard
-  systems/player.ts        — FPS movement, spiral floor tracking
-  generation/
-    world-generator.ts     — Procedural book data per wall/floor
-    babel-text.ts          — Deterministic page text generation
-    book-data.ts           — Book addressing
-  math/hash.ts             — Seeded RNG (xoshiro128**)
-  ui/book-viewer.ts        — HTML overlay book reader
-  ui/hud.ts                — Floor/position display
-  debug/perf-monitor.ts    — FPS counter
+src/main.ts      The page: WebGL calls, HTML, keys and mouse
+game/src/
+  page.rs        The other side of src/main.ts: all functions between the page and the game
+  game.rs        Walking, aiming and reading: what every key does
+  player.rs      Feet and eyes of the person
+  tower.rs       Shape of the tower, height of the floor, walls, and what the eyes point at
+  shelf.rs       The book randomizer
+  stack.rs       Pictures of the books on all floors in sight
+  text.rs        Text of every page
+  address.rs     Address of a book, and its seed
+  random.rs      Random numbers from a seed (xoshiro128**)
+  overlay.rs     HTML of the address line, the hint and the open book
+  view.rs        Numbers for the shaders
+  tower.vert     Vertex shader
+  tower.frag     Fragment shader: light and colors
+  pace.rs        Size of the picture on slow computers
 ```
+
+More detail is in [SPEC.md](SPEC.md).
 
 ## License
 

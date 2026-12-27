@@ -1,6 +1,25 @@
 # Progress Tracker
 
-## Current Milestone: COMPLETE (v2 redesign)
+## Current Milestone: COMPLETE (v3: Rust and the new look)
+
+## v3: Rust, WebAssembly and the New Look
+The logic of the game is now Rust. The page only shows the picture and sends keys and mouse.
+
+### Completed
+- **New look:** light from behind the eyes, books from a randomizer, flat platforms, stairs in the corners, railing
+- **Rust:** walking, aiming, books, text, shape of the tower, shaders and page texts are in `game/`
+- **WebGL 2** instead of Canvas2D, with a smaller picture on slow computers
+- **GitHub Actions** compiles the WebAssembly and publishes it with the game
+
+### Fixed
+- The left arrow key turns left, and the right arrow key turns right
+- No key stays down after the window loses focus
+
+### Verification
+- `npm test` — PASS (58 tests)
+- `npm run build` — PASS (WebAssembly 34 KB, page 3 KB, both compressed)
+- `npm run test:e2e` — PASS (5 tests)
+- 5,000 random pages are the same as in v2
 
 ## v2: First-Person Mode 7 Spiral Staircase
 Complete rewrite from top-down isometric to first-person pseudo-3D.
