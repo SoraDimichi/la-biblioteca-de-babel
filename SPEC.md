@@ -26,7 +26,7 @@ The game is quiet, very simple and beautiful. It is fast on every computer.
 | Wood of the stairs | Dark walnut in large pixels, like in an old private library. It is darker than the bookcases. The edge of every step is a little brighter. |
 | Railing | A slim handrail in one curve around the shaft, 1.05 m high, with a thin bright line on its top. One turned baluster stands in the middle of every step. |
 | Aimed book | Brighter than the others, with a thin pale frame |
-| Text on the screen | A dot in the middle, the address of the aimed book, and a hint until the mouse is locked |
+| Text on the screen | A dot in the middle, the address of the aimed book, a hint until the mouse is locked, and the frames per second at the top left |
 | Open book | Two pages on old paper, with page numbers. It covers the full screen, and both pages fit into every window. |
 
 ## 2.5D
@@ -44,17 +44,27 @@ The game is a raycaster on a flat map. It has no 3D models, no triangles and no 
 
 The page is only a screen, a keyboard and a mouse. The game is WebAssembly, and it does everything, also every pixel. The page contains no rule of the game.
 
-The two sides meet in two files: `src/main.ts` (the page) and `game/src/page.rs` (the game).
+Several copies of the game play in step. Every copy runs in its own thread. All copies get the same controls and the same frames in the same order, so all of them always have the same state. Every copy paints only its own strip of the picture. This is possible because a raycaster paints every column alone.
 
-| The page calls the game | Meaning |
-|-------------------------|---------|
-| `input(size, value)` | A control changed. The page writes the name of the control to the address from `inbox()` first. |
+| File | Task |
+|------|------|
+| `src/main.ts` | The page. It opens the copies, sends controls and frames to all of them, and shows the HTML above the picture. |
+| `src/copy.ts` | One copy. The first copy has the canvas. It waits for the strips of all copies and shows them together, so a picture never has parts of two frames. |
+| `src/messages.ts` | The messages between the page and the copies |
+
+The next frame starts only when the last one is on the screen. After the first error the page stops all copies and shows the reason.
+
+TypeScript and Rust meet in two files: `src/copy.ts` and `game/src/page.rs`.
+
+| TypeScript calls the game | Meaning |
+|---------------------------|---------|
+| `paint_part(part, parts)` | This copy paints one part of the picture |
+| `input(size, value)` | A control changed. The name of the control is at the address from `inbox()`. |
 | `frame(time, width, height)` | Move the game on to this time and show it |
 
-| The game calls the page | Meaning |
-|-------------------------|---------|
-| `show` | Show the pixels of the picture, column by column |
-| `resize` | Change the size of the picture |
+| The game calls TypeScript | Meaning |
+|---------------------------|---------|
+| `show` | Show some columns of the picture |
 | `overlay` | Replace the HTML above the picture |
 
 All pointers and sizes are plain numbers. No code generator and no extra package is necessary.
@@ -63,7 +73,7 @@ Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has 
 
 ## Rules that must stay
 
-1. **The game is 2.5D.** It stays a raycaster on a flat map. 3D models and a 3D camera are not allowed. When a wish looks impossible in 2.5D, find a mathematical trick. A test checks that the page never asks for a 3D context.
+1. **The game is 2.5D.** It stays a raycaster on a flat map. 3D models and a 3D camera are not allowed. When a wish looks impossible in 2.5D, find a mathematical trick. A test checks that no script of the game uses WebGL or WebGPU.
 2. **One address is one book.** Floor, wall, shelf and book give the seed of the text and of the look. The text of every page is the same as in the first version of the game. A test compares it with old pages.
 3. **The aimed book is the visible book.** The aim uses the same rays as the picture. Steps and the handrail hide books. The thin balusters do not. Books more than 12 m away are out of reach. But a person can read every book from some place.
 4. **The feet stay on the steps.** The height of the eyes follows the stairs. The difference to the real step is about half a step or less.
@@ -72,6 +82,7 @@ Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has 
 
 ## Speed
 
+- Up to 8 copies of the game paint the picture together, one for every processor core. More copies are not faster.
 - Things come from near to far, and every row of a column gets paint only once. When a column is full, its ray ends.
 - When nothing changes, the game paints nothing.
 - When the floor changes, the game paints only the books of the floors that came into sight.
@@ -82,8 +93,8 @@ Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has 
 
 | Command | What it checks |
 |---------|----------------|
-| `npm test` | The rules of the game and the picture, in Rust, without a browser. Two tests check the raycaster: tiny steps through the mathematical tower check the rays, and lines of sight check every pixel. |
-| `npm run test:e2e` | The page in a real browser: picture on the screen, no 3D context, frame around the aimed book, window size, scaled screen, keys, mouse, an open book, error messages |
+| `npm test` | The rules of the game and the picture, in Rust, without a browser. Two tests check the raycaster: tiny steps through the mathematical tower check the rays, and lines of sight check every pixel. Another test compares the strips of several copies with the picture of one copy. |
+| `npm run test:e2e` | The page in a real browser: picture on the screen, no WebGL, frame around the aimed book, window size, scaled screen, keys, mouse, an open book, frames per second, error messages |
 
 ## Build and publish
 

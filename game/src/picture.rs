@@ -1,6 +1,8 @@
 //! Paints the picture, column by column. Things come from near to far. Every thing covers rows that are still open, so every
 //! row gets paint once. Only the balusters are thinner than a column: they mix with what is behind them.
 
+use std::ops::Range;
+
 use crate::light::Light;
 use crate::raycaster::{End, Painter, Ray, Raycaster, WallPoint};
 use crate::shelf::{Aim, CASES, HIGH, WIDE};
@@ -50,10 +52,11 @@ impl View {
     }
 }
 
-/// The pixels of all columns, from left to right. Every column goes from top to bottom.
+/// Paints some columns of a picture, from left to right. Every column goes from top to bottom.
 pub fn paint(
     pixels: &mut [u32],
     [width, height]: [usize; 2],
+    columns: Range<usize>,
     view: &View,
     map: &Raycaster,
     stack: &Stack,
@@ -62,7 +65,7 @@ pub fn paint(
     let half = height as f32 / 2.0;
     let focal = half / (FIELD_OF_VIEW / 2.0).to_radians().tan();
     let (mut open, mut balusters) = (vec![], vec![]);
-    for (x, pixels) in pixels.chunks_exact_mut(height).enumerate() {
+    for (x, pixels) in columns.zip(pixels.chunks_exact_mut(height)) {
         pixels.fill(BLACK);
         open.clear();
         open.push([0.0, height as f32]);
@@ -462,7 +465,7 @@ mod tests {
         for n in 0..30 {
             let view = random_view(&mut random);
             let mut pixels = vec![0; SIZE[0] * SIZE[1]];
-            paint(&mut pixels, SIZE, &view, &map, &stack, &light);
+            paint(&mut pixels, SIZE, 0..SIZE[0], &view, &map, &stack, &light);
             for (place, pixel) in pixels.iter().enumerate() {
                 let (x, y) = (place / 90, place % 90);
                 let gray = |right: f32, down: f32| {
@@ -537,7 +540,7 @@ mod tests {
                 continue;
             }
             let mut pixels = vec![0; SIZE[0] * SIZE[1]];
-            paint(&mut pixels, SIZE, &view, &map, &stack, &light);
+            paint(&mut pixels, SIZE, 0..SIZE[0], &view, &map, &stack, &light);
             let shown = (pixels[720 + 360] & 255) as u8;
             let is_paint_of_book = (left..end).any(|x| {
                 stack.column(aim.address.floor, aim.address.wall, x)[foot..top].contains(&shown)
@@ -567,6 +570,7 @@ mod tests {
                 paint(
                     &mut pixels,
                     [1, 90],
+                    0..1,
                     &View { aim, ..view },
                     &map,
                     &stack,
@@ -591,7 +595,7 @@ mod tests {
         for _ in 0..100 {
             let view = random_view(&mut random);
             let mut pixels = vec![0; SIZE[0] * SIZE[1]];
-            paint(&mut pixels, SIZE, &view, &map, &stack, &light);
+            paint(&mut pixels, SIZE, 0..SIZE[0], &view, &map, &stack, &light);
             // a row without paint is darker, and a row with too much paint is brighter
             let wrong = pixels
                 .iter()

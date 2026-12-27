@@ -1,15 +1,20 @@
-//! The seam between the game and the page. The other side is src/main.ts.
+//! The seam between the game and the page. The other side is src/copy.ts.
 
 use std::cell::RefCell;
 
-use crate::screen::{Frame, Screen};
+use crate::screen::Screen;
 
 // What the page does for the game.
 #[link(wasm_import_module = "page")]
 unsafe extern "C" {
-    safe fn resize(width: usize, height: usize);
-    /// Shows the picture: one number for every pixel, column by column.
-    safe fn show(pixels: *const u32);
+    /// Shows some columns of a picture: one number for every pixel, column by column.
+    safe fn show(
+        pixels: *const u32,
+        count: usize,
+        first_column: usize,
+        width: usize,
+        height: usize,
+    );
     /// Replaces the HTML above the picture. The size is in bytes.
     safe fn overlay(html: *const u8, size: usize);
 }
@@ -33,23 +38,24 @@ extern "C" fn input(size: usize, value: f64) {
     SCREEN.with_borrow_mut(|screen| screen.game.input(control, value));
 }
 
+/// This copy of the game paints one part of the picture. Parts count from 0.
+#[unsafe(no_mangle)]
+extern "C" fn paint_part(part: usize, parts: usize) {
+    SCREEN.with_borrow_mut(|screen| screen.part = [part, parts]);
+}
+
 /// Time is in milliseconds, and the window is in pixels of the screen.
 #[unsafe(no_mangle)]
 extern "C" fn frame(time: f64, width: f64, height: f64) {
     SCREEN.with_borrow_mut(|screen| {
-        let Frame {
-            overlay: html,
-            size,
-            pixels,
-        } = screen.frame(time, [width, height]);
-        if let Some(html) = html {
+        let frame = screen.frame(time, [width, height]);
+        if let Some(html) = frame.overlay {
             overlay(html.as_ptr(), html.len());
         }
-        if let Some([width, height]) = size {
-            resize(width, height);
-        }
-        if let Some(pixels) = pixels {
-            show(pixels.as_ptr());
+        if let Some(strip) = frame.strip {
+            let [width, height] = strip.size;
+            let (pixels, count) = (strip.pixels.as_ptr(), strip.pixels.len());
+            show(pixels, count, strip.first_column, width, height);
         }
     });
 }

@@ -15,7 +15,7 @@ A 2.5D first-person exploration game inside Jorge Luis Borges' [Library of Babel
 - The balusters of the railing are flat pictures that always face you.
 - There are no 3D models, no triangles, no 3D camera and no WebGL. Rust paints every pixel.
 
-Do not add real 3D to this project. When something looks impossible in 2.5D, find a mathematical trick. A test checks that the page never asks for a 3D context.
+Do not add real 3D to this project. When something looks impossible in 2.5D, find a mathematical trick. A test checks that no script of the game uses WebGL or WebGPU.
 
 ## Concept
 
@@ -41,12 +41,13 @@ Walk the spiral. Pick a book. Read gibberish — or perhaps find meaning.
 ## Technical
 
 - The game is Rust, compiled to WebAssembly. It has no dependencies.
-- The page is one TypeScript file: it sends keys, mouse and time to the game, and shows the picture.
+- Up to 8 copies of the game play in step, each in its own thread. All copies get the same keys, mouse and time, and every copy paints its own strip of the picture. This works because a raycaster paints every column alone.
+- The page is a small piece of TypeScript: it sends keys, mouse and time to the copies.
 - The only light is just behind your eyes. Far things are black.
 - The stairs are dark wood, like in an old private library: open steps, turned balusters and one curved handrail. They wind up around a round shaft, like in a lighthouse. In front of every bookcase they climb exactly one shelf, so all shelves line up and no step covers a book.
 - A randomizer makes the books of every shelf from the address of the shelf. The same address always gives the same books.
 - Babel text: 25 symbols (22 letters, space, comma, period), 410 pages in every book
-- The download is about 49 KB. A slow computer gets a picture with larger pixels.
+- The download is about 51 KB. A slow computer gets a picture with larger pixels.
 
 ## Development
 
@@ -70,9 +71,12 @@ GitHub Actions compiles the WebAssembly. Every push to `main` puts the game with
 The page is only a screen, a keyboard and a mouse. The game decides everything.
 
 ```
-src/main.ts      The page: shows the picture, sends keys and mouse
+src/
+  main.ts        The page: opens the copies of the game, sends them keys, mouse and time
+  copy.ts        One copy of the game, in its own thread. The first copy shows the picture
+  messages.ts    What the page and the copies tell each other
 game/src/
-  page.rs        The other side of src/main.ts: all functions between the page and the game
+  page.rs        The other side of src/copy.ts: all functions between TypeScript and the game
   screen.rs      What changed on the screen since the last frame
   game.rs        Walking, aiming and reading: what every key does
   player.rs      Feet and eyes of the person

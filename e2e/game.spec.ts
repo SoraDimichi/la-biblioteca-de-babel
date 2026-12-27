@@ -29,7 +29,10 @@ async function readScreen(page: Page) {
 function countFramePixels(page: Page) {
   return page.evaluate(() => {
     const canvas = document.querySelector("canvas");
-    const picture = canvas?.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height);
+    if (!canvas) return 0;
+    const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext("2d");
+    copy?.drawImage(canvas, 0, 0);
+    const picture = copy?.getImageData(0, 0, canvas.width, canvas.height);
     const colors = new Uint32Array(picture?.data.buffer ?? []);
     return colors.filter((color) => color === 0xffccf0fc).length;
   });
@@ -40,20 +43,16 @@ function compare(a: number[], b: number[]) {
   return a.reduce((sum, value, index) => sum + Math.abs(value - (b[index] ?? 0)), 0) / a.length;
 }
 
+/** How much the picture changes in a moment. It is almost 0 when nobody moves. */
+async function measureMotion(page: Page) {
+  const before = await readPicture(page);
+  await page.waitForTimeout(300);
+  return compare(await readPicture(page), before);
+}
+
 /** Address of the book that the eyes point at. The list is empty when there is no such book. */
 function readAddress(page: Page) {
   return page.locator(".address").allTextContents();
-}
-
-/** Keeps a list of all drawing contexts that the page asks for. */
-function listContexts() {
-  const contexts: string[] = [];
-  Object.assign(window, { contexts });
-  const getContext = HTMLCanvasElement.prototype.getContext;
-  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...options: Parameters<typeof getContext>) {
-    if (this.isConnected) contexts.push(options[0]);
-    return getContext.apply(this, options);
-  } as typeof getContext;
 }
 
 /** The mouse is free until a click, and free again after Escape. This only pretends: a real lock makes headless frames slow. */
@@ -81,7 +80,6 @@ test.describe("Library of Babel", () => {
     });
     page.on("pageerror", (error) => errors.push(error.message));
     await page.addInitScript(pretendToLockTheMouse);
-    await page.addInitScript(listContexts);
   });
 
   test.describe("open", () => {
@@ -93,15 +91,14 @@ test.describe("Library of Babel", () => {
     test.afterEach(() => expect(errors).toEqual([]));
 
     test("shows the library", async ({ page }) => {
-      const picture = await readPicture(page);
-      expect(new Set(picture).size).toBeGreaterThan(100);
+      await expect.poll(async () => new Set(await readPicture(page)).size).toBeGreaterThan(100);
       await expect(page.locator(".hint")).toBeVisible();
       await page.screenshot({ path: "e2e/screenshots/01-library.png" });
     });
 
     test("the screen shows the picture upright", async ({ page }) => {
       // the text and the dot are not in the picture
-      expect(compare(await readScreen(page), await readPicture(page))).toBeLessThan(4);
+      await expect.poll(async () => compare(await readScreen(page), await readPicture(page))).toBeLessThan(4);
     });
 
     test.describe("on a scaled screen", () => {
@@ -124,19 +121,17 @@ test.describe("Library of Babel", () => {
       const before = await readAddress(page);
       await page.keyboard.down("ArrowLeft");
       await expect.poll(() => readAddress(page)).not.toEqual(before);
+      expect(await measureMotion(page)).toBeGreaterThan(3);
       await page.keyboard.up("ArrowLeft");
-      const after = await readPicture(page);
-      await page.waitForTimeout(300);
-      expect(compare(await readPicture(page), after)).toBeLessThan(3);
+      await expect.poll(() => measureMotion(page)).toBeLessThan(1);
       await page.screenshot({ path: "e2e/screenshots/02-turned.png" });
     });
 
     test("a key does not stay down when the window loses the keyboard", async ({ page }) => {
       await page.keyboard.down("ArrowLeft");
+      await expect.poll(() => measureMotion(page)).toBeGreaterThan(3);
       await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-      const after = await readPicture(page);
-      await page.waitForTimeout(300);
-      expect(compare(await readPicture(page), after)).toBeLessThan(3);
+      await expect.poll(() => measureMotion(page)).toBeLessThan(1);
     });
 
     test("the mouse turns the eyes from the first click until it is free again", async ({ page }) => {
@@ -205,15 +200,36 @@ test.describe("Library of Babel", () => {
       expect((right?.x ?? 0) + (right?.width ?? 0)).toBeLessThanOrEqual(480);
     });
 
-    test("the game stays 2.5D: the page never asks for a 3D context", async ({ page }) => {
-      const contexts = await page.evaluate(() => (window as unknown as { contexts: string[] }).contexts);
-      expect(contexts).toEqual(["2d"]);
+    test("the game stays 2.5D: no script uses WebGL or WebGPU", async ({ page }) => {
+      const scripts = await page.locator("script").evaluateAll((all) => all.map((script) => (script as HTMLScriptElement).src));
+      const copies = page.workers().map((worker) => worker.url());
+      expect(copies.length).toBeGreaterThan(0);
+      const answers = await Promise.all([...scripts, ...copies].map((url) => page.request.get(url)));
+      const sources = await Promise.all(answers.map((answer) => answer.text()));
+      expect(sources.filter((source) => /webgl|webgpu/i.test(source))).toEqual([]);
+    });
+
+    test("the frames per second are at the top left", async ({ page }) => {
+      const meter = page.locator(".meter");
+      await expect(meter).toHaveText(/^\d+ fps$/);
+      const box = await meter.evaluate((meter) => {
+        const range = document.createRange();
+        range.selectNodeContents(meter);
+        const { left, top, right } = range.getBoundingClientRect();
+        return { left, top, right };
+      });
+      expect(Math.max(box.left, box.top)).toBeLessThan(30);
+      expect(box.right).toBeLessThan(120);
+      await page.keyboard.press("F3");
+      await expect(meter).toHaveCount(0);
     });
   });
 
   test("says why it cannot open", async ({ page }) => {
     await page.addInitScript(() => {
-      HTMLCanvasElement.prototype.getContext = () => null;
+      HTMLCanvasElement.prototype.transferControlToOffscreen = () => {
+        throw new Error("This browser cannot draw");
+      };
     });
     await page.goto("/");
     await expect(page.locator("main")).toContainText("This browser cannot draw");
@@ -222,11 +238,12 @@ test.describe("Library of Babel", () => {
   test("says when it stops", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator(".address")).toBeVisible();
-    await page.evaluate(() => {
-      CanvasRenderingContext2D.prototype.putImageData = () => {
+    const breakScreen = () => {
+      OffscreenCanvasRenderingContext2D.prototype.putImageData = () => {
         throw new Error("the screen is on fire");
       };
-    });
+    };
+    await Promise.all(page.workers().map((worker) => worker.evaluate(breakScreen)));
     await page.keyboard.down("ArrowLeft");
     await expect(page.locator("main")).toContainText("the screen is on fire");
     // later errors do not hide the reason

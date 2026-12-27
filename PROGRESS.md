@@ -3,7 +3,7 @@
 ## Current Milestone: COMPLETE (v3: Rust, 2.5D and the new look)
 
 ## v3: Rust, WebAssembly and the New Look
-The game is a 2.5D raycaster in Rust. The page only shows the picture and sends keys and mouse.
+The game is a 2.5D raycaster in Rust. The page only sends keys, mouse and time.
 
 ### Completed
 - **2.5D:** a flat map, one ray for every column of the picture, no 3D models, no graphics card
@@ -12,7 +12,8 @@ The game is a 2.5D raycaster in Rust. The page only shows the picture and sends 
 - **Stairs:** dark wood, open steps, turned balusters and one curved handrail
 - **Shelves:** all boards line up around the tower, and no step covers a book
 - **Rust:** everything is in `game/`, also every pixel
-- **Speed:** a slow computer gets larger pixels, and smaller ones again when it has time
+- **Speed:** up to 8 copies of the game paint the picture together. A slow computer gets larger pixels, and smaller ones again when it has time
+- **Frames per second** at the top left
 - **GitHub Actions** compiles the WebAssembly and publishes it with the game
 
 ### Fixed
@@ -22,10 +23,10 @@ The game is a 2.5D raycaster in Rust. The page only shows the picture and sends 
 - The page shows a message when the game cannot open or stops
 
 ### Verification
-- `npm test` — PASS (74 tests)
+- `npm test` — PASS (76 tests)
 - `npm run build` — PASS (WebAssembly 47 KB, page 2 KB, both compressed)
-- `npm run test:e2e` — PASS (13 tests)
-- One picture of 1920 x 1080 pixels takes about 6 ms in WebAssembly, on one core of a desktop computer
+- `npm run test:e2e` — PASS (14 tests)
+- In Chrome on a desktop computer (12 cores, screen with 1920 x 1080 pixels and 143 Hz): 143 frames per second. Without copies, the same game reached 77 to 113.
 - 5,000 random pages are the same as in v2
 
 ## v2: First-Person Mode 7 Spiral Staircase

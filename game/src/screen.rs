@@ -1,4 +1,7 @@
 //! The screen: what the page must change to show the game.
+//!
+//! Several copies of the game can play in step. They get the same keys and the same frames, so all of them see the same. Every
+//! copy paints only its part of the picture.
 
 use crate::game::Game;
 use crate::light::Light;
@@ -19,7 +22,9 @@ pub struct Screen {
     light: Light,
     time: f64,
     overlay: String,
-    /// Columns and rows of the picture, and its pixels.
+    /// Which part of the picture this copy paints, and the number of all parts.
+    pub part: [usize; 2],
+    /// Columns and rows of the whole picture, and the pixels of this part.
     size: [usize; 2],
     pixels: Vec<u32>,
     /// The view in the picture.
@@ -31,8 +36,15 @@ pub struct Screen {
 /// One frame. It has only the things that changed.
 pub struct Frame<'a> {
     pub overlay: Option<&'a str>,
-    pub size: Option<[usize; 2]>,
-    pub pixels: Option<&'a [u32]>,
+    pub strip: Option<Strip<'a>>,
+}
+
+/// Some columns of a picture.
+pub struct Strip<'a> {
+    pub pixels: &'a [u32],
+    pub first_column: usize,
+    /// Columns and rows of the whole picture.
+    pub size: [usize; 2],
 }
 
 impl Screen {
@@ -46,6 +58,7 @@ impl Screen {
             light,
             time: 0.0,
             overlay: String::new(),
+            part: [0, 1],
             size: [0; 2],
             pixels: vec![],
             view: None,
@@ -71,39 +84,36 @@ impl Screen {
         self.overlay = html;
         let overlay = is_new.then_some(self.overlay.as_str());
         // an open book covers the picture
-        if self.game.is_reading() {
+        let size = window.map(|side| (side as usize / coarse).max(1));
+        let view = self.game.view();
+        if self.game.is_reading() || (size, Some(view)) == (self.size, self.view) {
             return Frame {
                 overlay,
-                size: None,
-                pixels: None,
+                strip: None,
             };
         }
 
-        let size = window.map(|side| (side as usize / coarse).max(1));
-        let is_resized = size != self.size;
-        let view = self.game.view();
-        if is_resized || self.view != Some(view) {
-            self.pixels.resize(size[0] * size[1], 0);
-            self.stack.follow(view.floor, &mut self.light);
-            picture::paint(
-                &mut self.pixels,
-                size,
-                &view,
-                &self.game.map,
-                &self.stack,
-                &self.light,
-            );
-            (self.size, self.view, self.is_painted) = (size, Some(view), true);
-            return Frame {
-                overlay,
-                size: is_resized.then_some(size),
-                pixels: Some(&self.pixels),
-            };
-        }
+        let [width, height] = size;
+        let [first, end] = [0, 1].map(|n| width * (self.part[0] + n) / self.part[1]);
+        self.pixels.resize((end - first) * height, 0);
+        self.stack.follow(view.floor, &mut self.light);
+        picture::paint(
+            &mut self.pixels,
+            size,
+            first..end,
+            &view,
+            &self.game.map,
+            &self.stack,
+            &self.light,
+        );
+        (self.size, self.view, self.is_painted) = (size, Some(view), true);
         Frame {
             overlay,
-            size: None,
-            pixels: None,
+            strip: Some(Strip {
+                pixels: &self.pixels,
+                first_column: first,
+                size,
+            }),
         }
     }
 }
@@ -126,34 +136,61 @@ mod tests {
         let mut screen = Screen::new();
         let frame = screen.frame(16.0, WINDOW);
         assert!(frame.overlay.unwrap().contains("click to look around"));
-        assert_eq!(frame.size, Some([160, 90]));
-        assert_eq!(frame.pixels.unwrap().len(), 160 * 90);
+        let strip = frame.strip.unwrap();
+        assert_eq!((strip.size, strip.first_column), ([160, 90], 0));
+        assert_eq!(strip.pixels.len(), 160 * 90);
+    }
+
+    #[test]
+    fn copies_paint_the_parts_of_one_picture() {
+        // more copies than columns in the last window
+        let mut copies: Vec<_> = (0..5).map(|_| Screen::new()).collect();
+        for (part, copy) in copies.iter_mut().enumerate() {
+            copy.part = [part, 5];
+        }
+        let mut alone = Screen::new();
+        for n in 1..40 {
+            let window = if n < 38 { WINDOW } else { [3.0, 20.0] };
+            let play = |screen: &mut Screen| {
+                screen.game.input("Lock", 1.0);
+                screen.game.input("KeyW", f64::from(n % 3));
+                screen.game.input("MouseX", 60.0);
+                let strip = screen.frame(f64::from(n) * 40.0, window).strip.unwrap();
+                (strip.first_column * strip.size[1], strip.pixels.to_vec())
+            };
+            let (_, whole) = play(&mut alone);
+            let mut end = 0;
+            for copy in &mut copies {
+                let (start, pixels) = play(copy);
+                assert_eq!(start, end);
+                end += pixels.len();
+                assert!(whole[start..end] == pixels, "frame {n}");
+            }
+            assert_eq!(end, whole.len());
+        }
     }
 
     #[test]
     fn nothing_changes_when_nobody_moves() {
         let frame = &mut shown();
         let frame = frame.frame(32.0, WINDOW);
-        assert!(frame.overlay.is_none() && frame.size.is_none() && frame.pixels.is_none());
+        assert!(frame.overlay.is_none() && frame.strip.is_none());
     }
 
     #[test]
     fn a_step_brings_a_new_picture() {
         let mut screen = shown();
         screen.game.input("KeyW", 1.0);
-        let frame = screen.frame(32.0, WINDOW);
-        assert!(frame.pixels.is_some() && frame.size.is_none());
+        assert!(screen.frame(32.0, WINDOW).strip.is_some());
     }
 
     #[test]
     fn picture_follows_the_window() {
         let mut screen = shown();
-        let frame = screen.frame(32.0, [50.0, 30.0]);
-        assert_eq!(
-            (frame.size, frame.pixels.map(<[u32]>::len)),
-            (Some([50, 30]), Some(1500))
-        );
-        assert_eq!(screen.frame(48.0, [0.0, 0.0]).size, Some([1, 1]));
+        let strip = screen.frame(32.0, [50.0, 30.0]).strip.unwrap();
+        assert_eq!((strip.size, strip.pixels.len()), ([50, 30], 1500));
+        let strip = screen.frame(48.0, [0.0, 0.0]).strip.unwrap();
+        assert_eq!((strip.size, strip.pixels.len()), ([1, 1], 1));
     }
 
     #[test]
@@ -178,9 +215,9 @@ mod tests {
 
     #[test]
     fn very_large_window_gets_larger_pixels() {
-        let size = |window: [f64; 2]| Screen::new().frame(16.0, window).size;
-        assert_eq!(size([1920.0, 1080.0]), Some([1920, 1080]));
-        assert_eq!(size([3840.0, 2160.0]), Some([1920, 1080]));
+        let size = |window: [f64; 2]| Screen::new().frame(16.0, window).strip.unwrap().size;
+        assert_eq!(size([1920.0, 1080.0]), [1920, 1080]);
+        assert_eq!(size([3840.0, 2160.0]), [1920, 1080]);
     }
 
     #[test]
@@ -188,9 +225,12 @@ mod tests {
         let mut screen = shown();
         screen.game.input("ArrowRight", 1.0);
         let sizes: Vec<_> = (1..15)
-            .filter_map(|n| screen.frame(f64::from(n) * 100.0, WINDOW).size)
+            .map(|n| {
+                let frame = screen.frame(f64::from(n) * 100.0, WINDOW);
+                frame.strip.unwrap().size
+            })
             .collect();
-        assert_eq!(sizes[0], [80, 45]);
+        assert!(sizes[0] == [160, 90] && sizes.contains(&[80, 45]));
     }
 
     #[test]
@@ -210,11 +250,11 @@ mod tests {
         screen.game.input("Click", 1.0);
         let frame = screen.frame(32.0, [50.0, 30.0]);
         assert!(frame.overlay.unwrap().contains("<h1>"));
-        assert!(frame.pixels.is_none() && frame.size.is_none());
+        assert!(frame.strip.is_none());
         screen.game.input("Space", 1.0);
         let frame = screen.frame(48.0, [50.0, 30.0]);
         assert!(!frame.overlay.unwrap().contains("<h1>"));
-        assert!(frame.pixels.is_some() && frame.size.is_some());
+        assert_eq!(frame.strip.unwrap().size, [50, 30]);
     }
 
     #[test]

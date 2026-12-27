@@ -1,80 +1,79 @@
-import load from "../game/target/wasm32-unknown-unknown/release/babel.wasm?init";
+import game from "../game/target/wasm32-unknown-unknown/release/babel.wasm?url";
+import { Kind, type ToCopy, type ToPage } from "./messages";
 
 // The page is only a screen, a keyboard and a mouse. The game is WebAssembly and does everything, also every pixel: see game/src.
-// The other side of this file is game/src/page.rs.
+// Several copies of the game play in step, and every copy paints its own strip of the picture: see copy.ts.
 
-type Game = {
-  memory: WebAssembly.Memory;
-  /** Where the page writes the name of a control: 32 bytes. */
-  inbox(): number;
-  input(size: number, value: number): void;
-  frame(time: number, width: number, height: number): void;
-};
+/** More copies do not make the game faster. */
+const MOST_COPIES = 8;
 
 const canvas = document.createElement("canvas");
 const overlay = document.createElement("main");
 document.body.append(canvas, overlay);
 
-// only the first error: it is the reason for all others
-const close = (event: ErrorEvent) => {
-  overlay.textContent = `The library is closed. ${event.message}`;
-};
-window.addEventListener("error", close, { once: true });
+let isClosed = false;
+window.addEventListener("error", close);
 
-/** Everything that the game can ask the page to do. */
-function createPage(context: CanvasRenderingContext2D, bytes: (at: number, size: number) => Uint8ClampedArray<ArrayBuffer>) {
-  return {
-    // The picture comes column by column. So the canvas lies on its side, and the style in index.html turns it.
-    resize(width: number, height: number) {
-      canvas.width = height;
-      canvas.height = width;
-    },
-    show(at: number) {
-      const { width, height } = canvas;
-      context.putImageData(new ImageData(bytes(at, width * height * 4), width, height), 0, 0);
-    },
-    overlay(at: number, size: number) {
-      overlay.innerHTML = new TextDecoder().decode(bytes(at, size));
-    },
-  };
+const first = openCopy();
+const copies = [first, ...Array.from({ length: Math.min(navigator.hardwareConcurrency, MOST_COPIES) - 1 }, openCopy)];
+
+function openCopy() {
+  const copy = new Worker(new URL("./copy.ts", import.meta.url), { type: "module" });
+  copy.addEventListener("error", close);
+  return copy;
+}
+
+/** Shows only the first error: it is the reason for all others. */
+function close({ message }: ErrorEvent) {
+  if (isClosed) return;
+  isClosed = true;
+  overlay.textContent = `The library is closed. ${message}`;
+  for (const copy of copies) copy.terminate();
+}
+
+function tell(message: ToCopy) {
+  for (const copy of copies) copy.postMessage(message);
+}
+
+function control(name: string, value: number) {
+  tell({ kind: Kind.Control, name, value });
 }
 
 /** Tells the game about every key, the mouse and the window. The names are in `Game::input` in game/src/game.rs. */
-function listen(game: Game) {
-  const tell = (control: string, value: number) => {
-    const at = game.inbox();
-    const { written } = new TextEncoder().encodeInto(control, new Uint8Array(game.memory.buffer, at, 32));
-    game.input(written, value);
-  };
-  window.addEventListener("keydown", (event) => tell(event.code, 1));
-  window.addEventListener("keyup", (event) => tell(event.code, 0));
-  window.addEventListener("blur", () => tell("Blur", 1));
-  document.addEventListener("pointerlockchange", () => tell("Lock", document.pointerLockElement ? 1 : 0));
+function listen() {
+  window.addEventListener("keydown", (event) => control(event.code, 1));
+  window.addEventListener("keyup", (event) => control(event.code, 0));
+  window.addEventListener("blur", () => control("Blur", 1));
+  document.addEventListener("pointerlockchange", () => control("Lock", document.pointerLockElement ? 1 : 0));
   document.addEventListener("mousedown", () => {
-    tell("Click", 1);
+    control("Click", 1);
     canvas.requestPointerLock();
   });
   document.addEventListener("mousemove", (event) => {
-    tell("MouseX", event.movementX);
-    tell("MouseY", event.movementY);
+    control("MouseX", event.movementX);
+    control("MouseY", event.movementY);
   });
 }
 
-async function open() {
-  const context = canvas.getContext("2d", { alpha: false });
-  if (!context) throw new Error("This browser cannot draw.");
+function draw(time: number) {
+  const { innerWidth, innerHeight, devicePixelRatio } = window;
+  tell({ kind: Kind.Frame, time, width: innerWidth * devicePixelRatio, height: innerHeight * devicePixelRatio });
+}
 
-  const page = createPage(context, (at, size) => new Uint8ClampedArray(game.memory.buffer, at, size));
-  const { exports } = await load({ page });
-  const game = exports as Game;
-  listen(game);
+function receive({ data }: MessageEvent<ToPage>) {
+  if (data.kind === Kind.Strip) return first.postMessage(data, [data.pixels.buffer]);
 
-  const draw = (time: number) => {
-    const { innerWidth, innerHeight, devicePixelRatio } = window;
-    game.frame(time, innerWidth * devicePixelRatio, innerHeight * devicePixelRatio);
-    requestAnimationFrame(draw);
-  };
+  if (data.html !== undefined) overlay.innerHTML = data.html;
   requestAnimationFrame(draw);
 }
 
-await open();
+const module = await WebAssembly.compileStreaming(fetch(game));
+const screen = canvas.transferControlToOffscreen();
+for (const [part, copy] of copies.entries()) {
+  const start: ToCopy = { kind: Kind.Start, module, part, parts: copies.length };
+  if (copy === first) copy.postMessage({ ...start, screen }, [screen]);
+  else copy.postMessage(start);
+  copy.addEventListener("message", receive);
+}
+listen();
+requestAnimationFrame(draw);
