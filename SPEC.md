@@ -43,18 +43,14 @@ The game is a raycaster on a flat map. It has no 3D models, no triangles and no 
 
 ## Architecture
 
-The page is only a screen, a keyboard and a mouse. The game is WebAssembly, and it does everything, also every pixel. The page contains no rule of the game.
+[How it works](README.md#how-it-works) shows all parts and the way of a picture. These are the rules behind it:
 
-Several copies of the game play in step. Every copy runs in its own thread. All copies get the same controls and the same frames in the same order, so all of them always have the same state. Every copy paints only its own strip of the picture. This is possible because a raycaster paints every column alone. In a tilted picture, a copy paints all lines that cross its strip.
-
-| File | Task |
-|------|------|
-| `src/main.ts` | The page. It sends all controls to the screen, and shows the HTML above the picture. It has no part in a frame. |
-| `src/screen.ts` | The screen, in its own thread. It opens the copies and has the canvas. At every refresh of the screen it gives all copies the same turn: the time and the new controls. It shows a picture when the strips of all copies are there, so a picture never has parts of two frames. |
-| `src/copy.ts` | One copy of the game, in its own thread |
-| `src/messages.ts` | The messages between them |
-
-After the first error the page stops all threads and shows the reason.
+- **The page knows no rule of the game.** After the first error it stops all threads and shows the reason.
+- **All copies are equal.** They get the same times and the same controls in the same order, so they always have the same state. They never have to talk to each other.
+- **A line needs nobody else.** A raycaster paints every line alone, so a copy can paint only its own strip. In a tilted picture, it paints all lines that cross its strip.
+- **Only a view goes from the game to the picture.** The game does not know how a picture is made, and the picture does not know about keys or time. Both know the library.
+- **The raycaster does not paint.** It tells a `Painter` what the ray meets. There are two painters: the brush paints a line of the picture (`brush.rs`), and the sight finds the aimed book (`sight.rs`).
+- **The screen gets only what is new.** `Screen` (`screen.rs`) compares every turn with the last one. Unit tests run all of this without a page.
 
 TypeScript and Rust meet in two files: `src/copy.ts` and `game/src/page.rs`.
 
@@ -70,8 +66,6 @@ TypeScript and Rust meet in two files: `src/copy.ts` and `game/src/page.rs`.
 | `overlay` | Replace the HTML above the picture |
 
 All pointers and sizes are plain numbers. No code generator and no extra package is necessary.
-
-Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has the rules. `Raycaster` (`game/src/raycaster.rs`) follows a ray and tells a painter what the ray meets. There are two painters: one paints a column of the picture (`picture.rs`), and one finds the aimed book (`sight.rs`). `Lens` (`game/src/lens.rs`) knows which row of the picture shows which slope. `Screen` (`game/src/screen.rs`) compares the game with the last frame and gives a `Frame`: only the things that changed. Unit tests run all of this without a page.
 
 ## Rules that must stay
 
@@ -103,4 +97,4 @@ Inside the game, only `page.rs` knows the page. `Game` (`game/src/game.rs`) has 
 
 ## Build and publish
 
-GitHub Actions compiles the game to WebAssembly with `cargo build --target wasm32-unknown-unknown`. Vite puts the compiled file next to the page. A push to `main` publishes the result on GitHub Pages.
+GitHub Actions compiles the game to WebAssembly with `cargo build --target wasm32-unknown-unknown`. Vite puts the compiled file next to the page. This happens only once: the browser tests check this build, and after a push to `main` exactly this build goes to GitHub Pages. When a test fails, the old version stays online.

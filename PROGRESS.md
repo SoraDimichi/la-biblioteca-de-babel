@@ -15,7 +15,7 @@ The game is a 2.5D raycaster in Rust. The page only sends keys, mouse and time.
 - **Looking up and down** as far as 66 degrees. Up to 27 degrees the picture slides, further it also tilts
 - **Speed:** up to 16 copies of the game paint the picture together. A slow computer gets larger pixels, and smaller ones again when it has time
 - **Frames per second** at the top left
-- **GitHub Actions** compiles the WebAssembly and publishes it with the game
+- **GitHub Actions** compiles the game once, tests this build, and publishes exactly this build
 
 ### Fixed
 - The left arrow key turns left, and the right arrow key turns right
@@ -25,7 +25,7 @@ The game is a 2.5D raycaster in Rust. The page only sends keys, mouse and time.
 
 ### Verification
 - `npm test` — PASS (80 tests)
-- `npm run build` — PASS (WebAssembly 49 KB, page 2 KB, both compressed)
+- `npm run build` — PASS (WebAssembly 49 KB, page 3 KB, both compressed)
 - `npm run test:e2e` — PASS (15 tests)
 - In Chrome on a desktop computer (12 cores, screen with 1920 x 1080 pixels and 143 Hz): 144 frames per second, and no picture of 1,403 was late. With all cores busy with other programs: 144 frames per second, and less than 1% of the pictures were late. When the eyes look down as far as possible: 144, and 107 to 142 with all cores busy. Without copies, the same game reached 77 to 113 in a normal view.
 - 5,000 random pages are the same as in v2

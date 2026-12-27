@@ -38,17 +38,85 @@ Walk the spiral. Pick a book. Read gibberish — or perhaps find meaning.
 | **Escape** | Free the mouse |
 | **F3** | Hide or show the frames per second, at the top left |
 
-## Technical
+## How it works
 
-- The game is Rust, compiled to WebAssembly. It has no dependencies.
-- Up to 16 copies of the game play in step, each in its own thread. All copies get the same keys, mouse and time, and every copy paints its own strip of the picture. This works because a raycaster paints every column alone.
-- The screen has its own thread too. It is the clock, and it puts the strips together. So a busy page or a busy computer costs almost no frames.
-- The page is a small piece of TypeScript: it only sends keys and mouse.
+The page is only a screen, a keyboard and a mouse. The game is Rust without dependencies, compiled to WebAssembly. It does everything else, also every pixel. The whole download is about 52 KB.
+
+The game runs in up to 16 copies, each in its own thread. All copies play the same turns, so all of them always see the same. Every copy paints only its own strip of the picture.
+
+```mermaid
+flowchart BT
+    page["<b>Page</b> · main.ts<br/>keys, mouse, text above the picture"]
+    screen["<b>Screen</b> · screen.ts<br/>clock and canvas"]
+
+    subgraph copies["Up to 16 copies of the game · copy.ts and Rust"]
+        direction LR
+        game["<b>Game</b><br/>walk, aim, read"]
+        view(["<b>View</b><br/>where the eyes are,<br/>where they look"])
+        lens["<b>Lens</b><br/>which lines make<br/>the picture"]
+        raycaster["<b>Raycaster</b><br/>one ray for every line,<br/>over a flat map"]
+        brush["<b>Brush</b><br/>paints what<br/>the ray meets"]
+        stack[("<b>Stack</b><br/>books, wood<br/>and light")]
+        game --> view --> lens --> raycaster --> brush
+        stack --> brush
+    end
+
+    page -- "controls" --> screen
+    screen -- "text" --> page
+    screen -- "at every refresh: one turn, the same for all" --> copies
+    copies -- "from every copy: its strip of the picture" --> screen
+```
+
+1. The page tells the screen about every key and every move of the mouse.
+2. At every refresh, the screen gives all copies the same turn: the time and the new controls.
+3. In every copy, the game takes one step. The result is a view: where the eyes are, and where they look.
+4. The lens knows which lines make the picture. For every line, one ray goes over the flat map, from near to far. The brush paints what the ray meets.
+5. When all copies have answered, the screen puts their strips on the canvas. So a picture never has parts of two turns.
+
+```
+src/
+  main.ts        The page: keys, mouse, and the text above the picture
+  screen.ts      The clock, the copies of the game, and the canvas
+  copy.ts        One copy of the game
+  messages.ts    What they tell each other
+
+game/src/        The border to the page
+  page.rs        The other side of src/copy.ts: all functions between TypeScript and Rust
+  screen.rs      What is new on the screen after a turn
+  pace.rs        Larger pixels for slow computers, and the frames per second
+
+                 The game
+  game.rs        What every key does: walk, aim, read
+  player.rs      The feet and the eyes of the person
+  sight.rs       The book that the eyes point at
+  overlay.rs     The HTML above the picture
+
+                 The picture
+  view.rs        Where the eyes are and where they look: from the game to the picture
+  picture.rs     Puts the lines together
+  lens.rs        Looking up and down: the lines, and which row shows which slope
+  raycaster.rs   Follows a ray over the map, from near to far
+  brush.rs       Paints what a ray meets
+  light.rs       The light, and the prepared colors of all paints
+  stack.rs       The painted books of all floors in sight
+
+                 The library
+  tower.rs       The flat map, and the trick that makes the stairs rise
+  shelf.rs       The books of a shelf: a randomizer
+  wood.rs        The wood of the stairs, and the shape of a baluster
+  address.rs     The address of a book, and its seed
+  text.rs        The text of every page
+  random.rs      Random numbers from a seed (xoshiro128**)
+```
+
+More detail is in [SPEC.md](SPEC.md).
+
+## The library
+
 - The only light is just behind your eyes. Far things are black.
 - The stairs are dark wood, like in an old private library: open steps, turned balusters and one curved handrail. They wind up around a round shaft, like in a lighthouse. In front of every bookcase they climb exactly one shelf, so all shelves line up and no step covers a book.
 - A randomizer makes the books of every shelf from the address of the shelf. The same address always gives the same books.
 - Babel text: 25 symbols (22 letters, space, comma, period), 410 pages in every book
-- The download is about 52 KB. A slow computer gets a picture with larger pixels.
 
 ## Development
 
@@ -65,40 +133,7 @@ npm run test:e2e   # browser tests, in Docker
 
 After a change in `game/`, run `npm run wasm`. The dev server loads the new file.
 
-GitHub Actions compiles the WebAssembly. Every push to `main` puts the game with its WebAssembly on GitHub Pages. The repository contains no compiled file.
-
-## Architecture
-
-The page is only a screen, a keyboard and a mouse. The game decides everything.
-
-```
-src/
-  main.ts        The page: keys, mouse, and the text above the picture
-  screen.ts      The screen, in its own thread: the clock, the copies of the game, the canvas
-  copy.ts        One copy of the game, in its own thread
-  messages.ts    What the page, the screen and the copies tell each other
-game/src/
-  page.rs        The other side of src/copy.ts: all functions between TypeScript and the game
-  screen.rs      What changed on the screen since the last frame
-  game.rs        Walking, aiming and reading: what every key does
-  player.rs      Feet and eyes of the person
-  tower.rs       The flat map, and the trick that makes the stairs rise
-  raycaster.rs   Follows a ray over the map, from near to far
-  picture.rs     Paints the columns of the picture
-  lens.rs        Looking up and down: which row of the picture shows which slope
-  sight.rs       Finds the book that the eyes point at
-  light.rs       Light, and the prepared colors of all paints
-  shelf.rs       The book randomizer
-  wood.rs        The wood of the stairs, and the shape of a baluster
-  stack.rs       Pictures of the books on all floors in sight
-  text.rs        Text of every page
-  address.rs     Address of a book, and its seed
-  random.rs      Random numbers from a seed (xoshiro128**)
-  overlay.rs     HTML of the address line, the hint and the open book
-  pace.rs        Size of the pixels on slow computers
-```
-
-More detail is in [SPEC.md](SPEC.md).
+GitHub Actions compiles the WebAssembly. The repository contains no compiled file. After a push to `main`, all tests run. When they pass, exactly the tested build goes to GitHub Pages.
 
 ## License
 
