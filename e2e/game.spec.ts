@@ -70,6 +70,12 @@ function pretendToLockTheMouse() {
   document.exitPointerLock = () => void lock(null);
 }
 
+/** The first click only locks the mouse. */
+async function lockTheMouse(page: Page, x: number) {
+  await page.mouse.click(x, 300);
+  await expect(page.locator(".hint")).toHaveCount(0);
+}
+
 test.describe("Library of Babel", () => {
   const errors: string[] = [];
 
@@ -155,8 +161,7 @@ test.describe("Library of Babel", () => {
       const address = page.locator(".address");
       const [first = ""] = await readAddress(page);
       await page.mouse.move(200, 300);
-      await page.mouse.click(200, 300);
-      await expect(page.locator(".hint")).toHaveCount(0);
+      await lockTheMouse(page, 200);
       expect(await readAddress(page)).toEqual([first]);
       expect(first).toContain("Floor -1 · Wall 5");
       // wall 0 is to the right of wall 5, and floor 0 is above floor -1
@@ -176,8 +181,7 @@ test.describe("Library of Babel", () => {
     test("the aimed book has a frame, on this floor and on another one", async ({ page }) => {
       const turn = (movementX: number, movementY: number) =>
         page.evaluate((way) => void document.dispatchEvent(new MouseEvent("mousemove", way)), { movementX, movementY });
-      await page.mouse.click(400, 300);
-      await expect(page.locator(".hint")).toHaveCount(0);
+      await lockTheMouse(page, 400);
       await expect(page.locator(".address")).toContainText("Floor -1");
       await expect.poll(() => countFramePixels(page)).toBeGreaterThan(20);
       await turn(-600, 0);
@@ -191,8 +195,7 @@ test.describe("Library of Babel", () => {
 
     test("a click opens a book, A and D flip pages, Space closes it", async ({ page }) => {
       const [address = ""] = await readAddress(page);
-      await page.mouse.click(400, 300);
-      await expect(page.locator(".hint")).toHaveCount(0);
+      await lockTheMouse(page, 400);
       await page.mouse.click(400, 300);
       await expect(page.locator("h1")).toHaveText(address);
       await expect(page.locator("text")).toHaveCount(80);
@@ -209,8 +212,7 @@ test.describe("Library of Babel", () => {
 
     test("both pages of a book fit into a narrow window", async ({ page }) => {
       await page.setViewportSize({ width: 480, height: 600 });
-      await page.mouse.click(200, 300);
-      await expect(page.locator(".hint")).toHaveCount(0);
+      await lockTheMouse(page, 200);
       await page.mouse.click(200, 300);
       const [left, right] = await Promise.all([page.locator("svg").first().boundingBox(), page.locator("svg").last().boundingBox()]);
       expect(left?.x).toBeGreaterThanOrEqual(0);
